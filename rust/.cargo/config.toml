@@ -1,0 +1,3 @@
+# No dependency on the Visual C++ redistributable, so the app runs on a freshly installed Windows.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

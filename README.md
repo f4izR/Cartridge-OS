@@ -111,13 +111,11 @@ See `production-readiness.md` for the full list of what's left before this is a 
 
 | Layer | Technology |
 |---|---|
-| Language | C# |
-| Framework | .NET 10 (LTS) |
-| UI | WPF (see context.md for why, not WinUI 3/Avalonia as originally considered) |
+| Language | Rust (2021 edition) |
+| UI | egui on OpenGL, windows by winit |
+| Windows APIs | The `windows` crate (XInput, WinRT, Win32) |
 | Database | SQLite |
-| Architecture Pattern | MVVM |
 | IPC | Named Pipes |
-| IDE | Visual Studio 2022 Community |
 
 ---
 
@@ -148,21 +146,24 @@ Fullscreen Launcher UI
 
 ## 🛠️ Running & Testing
 
-Requires the .NET 10 SDK and Windows, since WPF/XInput/named pipes are Windows-only.
+Requires Windows and a current stable Rust toolchain with the MSVC build tools.
 
 ```powershell
-# Build everything
-dotnet build
+cd rust
 
-# Run Cartridge OS (single process: tray core + launcher window; single-instance, see context.md)
-dotnet run --project src/CartridgeOS.Launcher
+# Run Cartridge OS (single process: tray core + launcher window; single-instance)
+cargo run --release -p cartridge-launcher
 
-# Run the background service (hosts a named-pipe IPC server; scanning/controller ownership hasn't moved here yet — see context.md)
-dotnet run --project src/CartridgeOS.Service
+# Run the background service in the console (hosts a named-pipe IPC server)
+cargo run -p cartridge-service
 
-# Run the automated test suite (xUnit) — wraps every self-check below as a [Fact], see src/CartridgeOS.Tests
-dotnet test
+# Run the automated tests
+cargo test --workspace
 ```
+
+The code is in `rust/crates`: `core` (library, settings, scanners, artwork, IPC), `launcher` and `service`. It reads the same `%LocalAppData%\CartridgeOS` files as the original. Set `CARTRIDGEOS_DATA_DIR` to another folder to try things out without touching your library; Discord Rich Presence stays off then.
+
+The original C#/WPF version is still in `src/`, and the Rust build uses its `Assets` folder. `context.md`, `progress.md`, `features.md` and `production-readiness.md` describe the C# version.
 
 ### Testing without a controller
 
@@ -183,41 +184,12 @@ Mouse works normally (click tiles, click the header buttons).
 
 ### Self-checks
 
-`dotnet test` (`src/CartridgeOS.Tests`) is now the primary way to run these — one xUnit `[Fact]` per check below, discoverable/runnable by any .NET test runner or CI, all green/red in one run instead of one exit code per manual invocation. The individual `--self-check-*` CLI flags below still work unchanged (same `Run()` methods, just invoked a different way) for a quick one-off check without pulling in the test SDK:
+`cargo test --workspace` covers the scanners' parsers, the executable heuristics, artwork, navigation, mouse emulation, sound and IPC. A built launcher also answers these with exit code 0 or 1:
 
 ```powershell
-# Verifies the artwork decode/cache pipeline (generates a temp image, checks decode width + cache hit/miss). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-artwork
-
-# Verifies the Steam VDF-parsing logic against sample library/manifest text (no real Steam install needed). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-steam
-
-# Verifies the Epic manifest-parsing logic against sample JSON (no real Epic install needed). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-epic
-
-# Verifies the Riot manifest-parsing logic against sample JSON (no real Riot install needed). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-riot
-
-# Verifies the exe-guessing heuristic (used for GOG/Ubisoft/EA/Battle.net) against a real temp directory. Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-executable-heuristics
-
-# Verifies the standalone-executable scanner (blocks known launcher folders, finds the real game) against a real temp directory. Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-standalone
-
-# Verifies both sound files exist and load without error (can't check anything audible headlessly). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-sound
-
-# Verifies the named-pipe transport (server + client, real round-trip) in-process, against a throwaway db. Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-ipc
-
-# Cross-process diagnostic: pings whatever's actually listening on the pipe right now (e.g. a running Service). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --ipc-ping
-
-# Verifies right-stick deadzone math, then briefly moves and restores the real cursor to confirm the P/Invoke path works. Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-mouse-emulation
-
-# Verifies Xbox/Store JSON parsing against sample data, then actually runs the real PowerShell script as a smoke test. Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-xbox
+CartridgeOS.Launcher.exe --self-check-sound   # the sound files exist and decode
+CartridgeOS.Launcher.exe --self-check-ipc     # the named-pipe transport works
+CartridgeOS.Launcher.exe --ipc-ping           # the background service is running and answers
 ```
 
 ### Notes

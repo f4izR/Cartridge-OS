@@ -1,0 +1,15 @@
+[package]
+name = "cartridge-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+cartridge-core.workspace = true
+windows-service = "0.8"
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
