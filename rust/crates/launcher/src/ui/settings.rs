@@ -1,103 +1,106 @@
 use super::modals::{ColorSlot, Modal};
 use super::widgets::{vertical_gradient, ButtonStyle, Kit};
-use super::{fonts, Cmd, State};
+use super::{fade_out, fonts, page_heading, Cmd, Layout, State};
 use crate::model::Model;
 use crate::services::theme::{self, parse_hex, PRESETS};
-use egui::{pos2, vec2, Align2, Color32, Context, CursorIcon, Id, Order, Rect, Sense, Stroke, StrokeKind, Ui};
+use egui::{pos2, vec2, Align2, Color32, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui};
 
-const WIDTH: f32 = 460.0;
-const TAB_WIDTH: f32 = 130.0;
-const TABS: [&str; 8] = ["Library", "Home", "Theme", "Artwork", "Storage", "Sound", "Screen Saver", "Controls"];
+const LIST_WIDTH: f32 = 240.0;
+const TAB_HEIGHT: f32 = 44.0;
+/// Longer lines than this are hard to read.
+const PAGE_WIDTH: f32 = 640.0;
+const RING: f32 = 6.0;
+const TABS: [(&str, &str); 8] = [
+    ("\u{E8F1}", "Library"),
+    ("\u{E80F}", "Home"),
+    ("\u{E790}", "Theme"),
+    ("\u{E8B9}", "Artwork"),
+    ("\u{EDA2}", "Storage"),
+    ("\u{E767}", "Sound"),
+    ("\u{E7F4}", "Screen Saver"),
+    ("\u{E7FC}", "Controls"),
+];
 const PRIMARY: ButtonStyle = ButtonStyle::Primary;
 
-pub fn show(state: &mut State, ctx: &Context, model: &mut Model, commands: &mut Vec<Cmd>) {
-    let t = ctx.animate_bool_with_time_and_easing(Id::new("settings"), state.settings_open, 0.25, egui::emath::easing::cubic_out);
-    if t <= 0.0 {
-        return;
+pub fn show(state: &mut State, ui: &mut Ui, model: &mut Model, layout: Layout, commands: &mut Vec<Cmd>) {
+    page_heading(ui, layout, "Settings", "");
+    let body = layout.body();
+    let list = Rect::from_min_size(body.min - vec2(16.0, 0.0), vec2(LIST_WIDTH, body.height()));
+
+    for (i, (glyph, name)) in TABS.iter().enumerate() {
+        let rect = Rect::from_min_size(list.min + vec2(0.0, i as f32 * (TAB_HEIGHT + 4.0)), vec2(LIST_WIDTH, TAB_HEIGHT));
+        let id = Id::new(("settings tab", i));
+        let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        if i == state.settings_tab {
+            state.nav.prefer(id);
+        }
+        let focused = state.nav.item(ui, id, rect, false);
+        // Moving along the tabs shows them at once, like the arrow keys do in any tab list.
+        if response.clicked() || (focused && state.nav.shows_focus(id)) {
+            state.settings_tab = i;
+            state.nav.focus(id);
+        }
+        let current = state.settings_tab == i;
+        let radius = TAB_HEIGHT / 2.0;
+        if current {
+            ui.painter().rect_filled(rect, radius, theme::PILL);
+        }
+        if state.nav.shows_focus(id) {
+            super::widgets::focus_ring(ui.painter(), rect.shrink(2.0), radius - 2.0, model.theme.accent);
+        }
+        let color = if current || response.hovered() { theme::TEXT } else { theme::TEXT_SOFT };
+        ui.painter().text(rect.left_center() + vec2(28.0, 0.0), Align2::CENTER_CENTER, glyph, fonts::icon(17.0), color);
+        ui.painter().text(rect.left_center() + vec2(52.0, 0.0), Align2::LEFT_CENTER, name, fonts::semibold(16.0), color);
     }
-    let screen = ctx.content_rect();
-    let panel = Rect::from_min_size(pos2(screen.right() - WIDTH * t, screen.top()), vec2(WIDTH, screen.height()));
-    let area = egui::Area::new(Id::new("settings panel")).order(Order::Middle).fixed_pos(screen.min).constrain(false);
-    area.show(ctx, |ui| {
-        // Clicking beside the panel closes it.
-        if state.settings_open && ui.allocate_rect(screen, Sense::click()).clicked() {
-            state.settings_open = false;
-        }
-        ui.set_opacity(t);
-        ui.interact(panel, ui.id().with("body"), Sense::click());
-        ui.painter().rect_filled(panel, 0.0, theme::RAISED);
-        ui.painter().vline(panel.left(), panel.y_range(), Stroke::new(1.0_f32, theme::BORDER));
-        let inner = panel.shrink(24.0);
-        ui.painter().text(inner.min, Align2::LEFT_TOP, "Settings", fonts::semibold(20.0), theme::TEXT);
-        let top = inner.top() + 47.0;
 
-        for (i, name) in TABS.iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(inner.left(), top + i as f32 * 42.0), vec2(TAB_WIDTH, 38.0));
-            let id = Id::new(("settings tab", i));
-            let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            if i == state.settings_tab {
-                state.nav.prefer(id);
-            }
-            let focused = state.nav.item(ui, id, rect, false);
-            // Moving along the tabs shows them at once, like the arrow keys do in any tab list.
-            if response.clicked() || (focused && state.nav.shows_focus(id)) {
-                state.settings_tab = i;
-                state.nav.focus(id);
-            }
-            if state.settings_tab == i || response.hovered() {
-                ui.painter().rect_filled(rect, 6.0, theme::HOVER);
-            }
-            if state.nav.shows_focus(id) {
-                super::widgets::focus_ring(ui.painter(), rect.shrink(2.0), 5.0, model.theme.accent);
-            }
-            let color = if state.settings_tab == i { theme::TEXT } else { theme::TEXT_SECONDARY };
-            ui.painter().text(rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, name, fonts::semibold(13.0), color);
-        }
-
-        let page = Rect::from_min_max(pos2(inner.left() + TAB_WIDTH + 20.0, top), pos2(inner.right() + 12.0, panel.bottom()));
-        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(page));
-        let tab = state.settings_tab;
-        egui::ScrollArea::vertical().id_salt(("settings page", tab)).auto_shrink(false).show(&mut ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-            ui.add_space(4.0); // room for the first focus ring
-            ui.horizontal(|ui| {
-                ui.add_space(4.0);
-                ui.vertical(|ui| {
-                    ui.set_width(inner.right() - page.left() - 8.0);
-                    let mut page = Page { kit: Kit { nav: &mut state.nav, icons: &mut state.icons, theme: model.theme }, model, commands, open: None };
-                    match tab {
-                        0 => page.library(ui),
-                        1 => page.home(ui),
-                        2 => page.theme(ui),
-                        3 => page.artwork(ui),
-                        4 => page.storage(ui),
-                        5 => page.sound(ui),
-                        6 => page.screen_saver(ui),
-                        _ => page.controls(ui),
-                    }
-                    if let Some(modal) = page.open {
-                        state.modal = Some(modal);
-                    }
-                    ui.add_space(24.0);
-                });
+    let left = list.right() + 72.0 * layout.scale;
+    let width = (body.right() - left).min(PAGE_WIDTH);
+    // Space around the page keeps the focus rings inside the scrolling part.
+    let page = Rect::from_min_max(pos2(left - RING, body.top() - RING), pos2(left + width + 24.0, body.bottom()));
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(page));
+    let tab = state.settings_tab;
+    egui::ScrollArea::vertical().id_salt(("settings page", tab)).auto_shrink(false).show(&mut ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
+        ui.add_space(RING);
+        ui.horizontal(|ui| {
+            ui.add_space(RING);
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                let kit = Kit { nav: &mut state.nav, icons: &mut state.icons, theme: model.theme, text: 15.0 };
+                let mut page = Page { kit, model, commands, open: None };
+                match tab {
+                    0 => page.library(ui),
+                    1 => page.home(ui),
+                    2 => page.theme(ui),
+                    3 => page.artwork(ui),
+                    4 => page.storage(ui),
+                    5 => page.sound(ui),
+                    6 => page.screen_saver(ui),
+                    _ => page.controls(ui),
+                }
+                if let Some(modal) = page.open {
+                    state.modal = Some(modal);
+                }
+                ui.add_space(24.0);
             });
         });
     });
+    fade_out(&ui, layout);
 }
 
 fn heading(ui: &mut Ui, text: &str) {
-    ui.label(egui::RichText::new(text).font(fonts::semibold(16.0)).color(theme::TEXT));
-    ui.add_space(12.0);
+    ui.label(egui::RichText::new(text).font(fonts::semibold(22.0)).color(theme::TEXT));
+    ui.add_space(16.0);
 }
 
 fn action(ui: &mut Ui, text: &str) {
-    ui.label(egui::RichText::new(text).font(fonts::semibold(13.0)).color(theme::TEXT));
-    ui.add_space(3.0);
+    ui.label(egui::RichText::new(text).font(fonts::semibold(16.0)).color(theme::TEXT));
+    ui.add_space(4.0);
 }
 
 fn description(ui: &mut Ui, text: &str, gap: f32) {
-    ui.label(egui::RichText::new(text).font(fonts::regular(11.5)).color(theme::TEXT_MUTED));
-    ui.add_space(gap);
+    ui.label(egui::RichText::new(text).font(fonts::regular(14.5)).color(theme::TEXT_SECONDARY));
+    ui.add_space(gap * 1.4);
 }
 
 struct Page<'a> {
@@ -113,7 +116,7 @@ impl Page<'_> {
         action(ui, "Trusted Sources");
         description(ui, "Looks for games already installed through Steam, Epic, GOG, Ubisoft, EA, Battle.net, and Riot.", 8.0);
         let scanning = self.model.scanning;
-        if self.kit.button_sized(ui, if scanning { "Scanning..." } else { "Scan for Games" }, PRIMARY, None, !scanning) {
+        if self.kit.button_sized(ui, if scanning { "Scanning…" } else { "Scan for Games" }, PRIMARY, None, !scanning) {
             self.model.scan_for_games();
         }
         ui.add_space(20.0);
@@ -123,10 +126,10 @@ impl Page<'_> {
         action(ui, "Scan Directory");
         scan_directory_row(&mut self.kit, ui, self.model, |_, _| {});
         ui.add_space(8.0);
-        self.kit.toggle(ui, "Scan whole drive (finds games installed a few folders deep, e.g. Riot Games\\VALORANT — slower)", 12.0, &mut self.model.recursive_scan);
+        self.kit.toggle(ui, "Scan whole drive (finds games installed a few folders deep, e.g. Riot Games\\VALORANT — slower)", 14.5, &mut self.model.recursive_scan);
         ui.add_space(10.0);
         let finding = self.model.finding;
-        if self.kit.button_sized(ui, if finding { "Searching..." } else { "Find More Games" }, PRIMARY, None, !finding) {
+        if self.kit.button_sized(ui, if finding { "Searching…" } else { "Find More Games" }, PRIMARY, None, !finding) {
             self.model.find_more_games();
         }
         ui.add_space(24.0);
@@ -134,7 +137,7 @@ impl Page<'_> {
         heading(ui, "Manage Games");
         action(ui, "Add Manually");
         description(ui, "Pick an executable directly — useful for anything the scanners above didn't find.", 8.0);
-        if self.kit.button(ui, "+ Add Game", PRIMARY) {
+        if self.kit.button(ui, "Add Game", PRIMARY) {
             self.model.add_game_with_dialog();
         }
         ui.add_space(20.0);
@@ -158,7 +161,7 @@ impl Page<'_> {
             self.model.settings.music_apps.remove(i);
             self.model.settings_changed();
         }
-        if self.kit.button(ui, "+ Add Music App", PRIMARY) {
+        if self.kit.button(ui, "Add Music App", PRIMARY) {
             self.model.add_music_app_with_dialog();
         }
         ui.add_space(20.0);
@@ -166,7 +169,7 @@ impl Page<'_> {
         action(ui, "Remove Selected");
         description(ui, "Removes whatever game is currently selected in your library. Only removes it from Cartridge OS — the game itself isn't touched.", 8.0);
         let selected = self.model.library.selected;
-        if self.kit.button_sized(ui, "Remove Game", PRIMARY, None, selected.is_some()) {
+        if self.kit.button_sized(ui, "Remove Game", ButtonStyle::Secondary, None, selected.is_some()) {
             self.open = selected.map(|id| Modal::ConfirmRemove { id });
         }
     }
@@ -185,7 +188,7 @@ impl Page<'_> {
             for tile in &self.model.library.games {
                 let mut on = tile.game.include_in_home_carousel;
                 let id = Id::new(("on home", tile.game.id));
-                if self.kit.toggle_with_id(ui, id, &tile.game.title, 13.0, &mut on) {
+                if self.kit.toggle_with_id(ui, id, &tile.game.title, 15.0, &mut on) {
                     flip = Some((tile.game.id, on));
                 }
                 ui.add_space(8.0);
@@ -198,7 +201,7 @@ impl Page<'_> {
 
     fn theme(&mut self, ui: &mut Ui) {
         heading(ui, "Accent Color");
-        description(ui, "Colors the primary buttons, selection highlights, and background gradients throughout the app.", 14.0);
+        description(ui, "Colors the selected game, the main buttons, and progress bars.", 14.0);
         action(ui, "Presets");
         ui.add_space(6.0);
         let mut chosen = None;
@@ -241,7 +244,7 @@ impl Page<'_> {
             }
         });
         ui.add_space(16.0);
-        if self.kit.button(ui, "Reset to Default", PRIMARY) {
+        if self.kit.button(ui, "Reset to Default", ButtonStyle::Secondary) {
             chosen = Some((theme::DEFAULT_ACCENT1, theme::DEFAULT_ACCENT2));
         }
         if let Some((start, end)) = chosen {
@@ -260,16 +263,16 @@ impl Page<'_> {
     fn api_key(&mut self, ui: &mut Ui, name: &str, url: &str, field: fn(&mut cartridge_core::AppSettings) -> &mut Option<String>) {
         action(ui, name);
         description(ui, "Optional — leave blank to use the built-in key. Get your own free key at", 2.0);
-        let link = egui::RichText::new(url.trim_start_matches("https://").trim_start_matches("www.")).font(fonts::regular(11.5)).color(self.kit.theme.accent);
+        let link = egui::RichText::new(url.trim_start_matches("https://").trim_start_matches("www.")).font(fonts::regular(14.5)).color(self.kit.theme.accent);
         if ui.add(egui::Label::new(link).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).clicked() {
             self.model.open_url(url);
         }
         ui.add_space(8.0);
         let mut text = field(&mut self.model.settings).clone().unwrap_or_default();
-        let width = ui.available_width() - 118.0;
+        let width = ui.available_width() - 136.0;
         ui.horizontal(|ui| {
             let mut changed = self.kit.text_field(ui, name, &mut text, width).changed();
-            if ui.push_id(name, |ui| self.kit.button(ui, "Use Default", PRIMARY)).inner {
+            if ui.push_id(name, |ui| self.kit.button(ui, "Use Default", ButtonStyle::Secondary)).inner {
                 text.clear();
                 changed = true;
             }
@@ -287,7 +290,7 @@ impl Page<'_> {
         description(ui, "Which drive's storage the Recently Played screen shows — useful if your games live on a different drive than Windows.", 8.0);
         let current = self.model.storage_drive();
         let selected = self.model.drives.iter().position(|d| *d == current);
-        if let Some(i) = self.kit.combo(ui, "drive", &self.model.drives, selected, 160.0) {
+        if let Some(i) = self.kit.combo(ui, "drive", &self.model.drives, selected, 200.0) {
             self.model.settings.storage_drive_letter = Some(self.model.drives[i].clone());
             self.model.settings_changed();
             self.model.refresh_storage();
@@ -298,14 +301,14 @@ impl Page<'_> {
         heading(ui, "Sound");
         let mut changed = self.toggle(ui, "Navigation Sound", "The blip sound when moving between tiles.", |s| &mut s.navigation_sound_enabled);
         changed |= self.toggle(ui, "Confirm Sound", "The sound when confirming a selection.", |s| &mut s.confirm_sound_enabled);
-        changed |= self.toggle(ui, "Tab Switch Sound", "The sound when switching between Home, Recently Played, and Library.", |s| &mut s.tab_switch_sound_enabled);
+        changed |= self.toggle(ui, "Tab Switch Sound", "The sound when switching between pages.", |s| &mut s.tab_switch_sound_enabled);
         if changed {
             self.model.settings_changed();
         }
     }
 
     fn toggle(&mut self, ui: &mut Ui, name: &str, about: &str, field: fn(&mut cartridge_core::AppSettings) -> &mut bool) -> bool {
-        let changed = self.kit.toggle(ui, name, 14.0, field(&mut self.model.settings));
+        let changed = self.kit.toggle(ui, name, 16.0, field(&mut self.model.settings));
         ui.add_space(6.0);
         if !about.is_empty() {
             description(ui, about, 14.0);
@@ -322,13 +325,13 @@ impl Page<'_> {
         description(ui, "How long the PC needs to be idle (keyboard, mouse, and controller) before the screen saver takes over.", 8.0);
         let options = MINUTES.map(|m| format!("{m} minute{}", if m == 1 { "" } else { "s" }));
         let selected = MINUTES.iter().position(|&m| m == self.model.settings.screen_saver_inactivity_minutes);
-        if let Some(i) = self.kit.combo(ui, "idle minutes", &options, selected, 140.0) {
+        if let Some(i) = self.kit.combo(ui, "idle minutes", &options, selected, 200.0) {
             self.model.settings.screen_saver_inactivity_minutes = MINUTES[i];
             changed = true;
         }
         ui.add_space(16.0);
         action(ui, "Volume");
-        changed |= self.kit.slider(ui, "volume", &mut self.model.settings.screen_saver_volume, 0.0..=1.0, 0.1, 200.0);
+        changed |= self.kit.slider(ui, "volume", &mut self.model.settings.screen_saver_volume, 0.0..=1.0, 0.1, 280.0);
         ui.add_space(16.0);
         if changed {
             self.model.settings_changed();
@@ -344,18 +347,18 @@ impl Page<'_> {
         action(ui, name);
         description(ui, about, 4.0);
         let current = field(&mut self.model.settings).clone();
-        let shown = egui::RichText::new(current.as_deref().unwrap_or("Default")).font(fonts::regular(11.0)).color(theme::TEXT_SECONDARY);
+        let shown = egui::RichText::new(current.as_deref().unwrap_or("Default")).font(fonts::regular(14.5)).color(theme::TEXT);
         ui.label(shown);
         ui.add_space(6.0);
         ui.push_id(name, |ui| {
             ui.horizontal(|ui| {
-                if self.kit.button(ui, "Browse...", PRIMARY) {
+                if self.kit.button(ui, "Browse…", ButtonStyle::Secondary) {
                     self.model.pick_folder(prompt, move |app, folder| {
                         *field(&mut app.model.settings) = Some(folder.to_string_lossy().into_owned());
                         app.model.settings_changed();
                     });
                 }
-                if self.kit.button(ui, "Use Default", PRIMARY) && current.is_some() {
+                if self.kit.button(ui, "Use Default", ButtonStyle::Secondary) && current.is_some() {
                     *field(&mut self.model.settings) = None;
                     self.model.settings_changed();
                 }
@@ -397,7 +400,7 @@ pub fn scan_directory_row(
     changed: impl Fn(&mut crate::app::App, &str) + Send + 'static,
 ) -> Option<String> {
     let mut picked = None;
-    let width = ui.available_width() - 104.0;
+    let width = ui.available_width() - 116.0;
     ui.horizontal_top(|ui| {
         let options = model.settings.scan_directories.clone();
         let selected = options.iter().position(|d| Some(d) == model.scan_directory.as_ref());
@@ -407,7 +410,7 @@ pub fn scan_directory_row(
                 picked = Some(options[i].clone());
             }
         });
-        if kit.button(ui, "Browse...", PRIMARY) {
+        if kit.button(ui, "Browse…", ButtonStyle::Secondary) {
             model.pick_folder("Choose a folder to scan", move |app, folder| {
                 let folder = folder.to_string_lossy().into_owned();
                 app.model.add_scan_directory(&folder);
@@ -424,17 +427,19 @@ const CONTROLS: [(&str, Rows); 3] = [
     ("Everywhere", &[
         ("D-Pad / Left Stick", "Move the selection"),
         ("A / ✕", "Confirm — launch the selected game, or activate whatever's focused in a menu"),
-        ("B / ○", "Back — closes whatever's open on top (Settings, then Search)"),
+        ("B / ○", "Back — closes a dialog or the search, and leaves Settings"),
         ("Y / △", "Add Game (opens the file picker)"),
         ("X / □", "Search — Library screen only"),
         ("Menu (☰) / Options", "Opens the selected game's options (Change Wallpaper / Delete Game) — Library screen only"),
-        ("View / Share", "Opens/closes this Settings panel"),
-        ("LB / L1 and RB / R1", "Switch between Home, Recently Played, and Library"),
+        ("View / Share", "Goes to Settings and back"),
+        ("LB / L1 and RB / R1", "Switch between Home, Recently Played, Library, and Settings"),
         ("Guide / PS button", "Toggles the in-game overlay while a game is running, opens the Power menu otherwise"),
         ("Right Stick / Right Trigger", "Moves the mouse cursor / clicks, for anything not reachable with the D-Pad"),
         ("Left Trigger + Right Trigger (held together)", "Locks/unlocks the stick-driven cursor — handy if a worn stick drifts and drags the cursor around"),
     ]),
     ("Keyboard / Window", &[
+        ("Q and E", "Switch between Home, Recently Played, Library, and Settings"),
+        ("Tab", "Goes to Settings and back"),
         ("Win + Shift + Left / Right", "Moves Cartridge OS to the other monitor, on a multi-monitor setup"),
     ]),
     ("Testing the overlay", &[

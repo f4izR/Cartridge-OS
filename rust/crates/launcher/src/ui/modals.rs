@@ -131,12 +131,12 @@ impl Modal {
         let screen = ctx.content_rect();
         let is_menu = matches!(self, Self::GameMenu { .. });
         let width = match self {
-            Self::Power => 320.0,
-            Self::GameMenu { .. } => 270.0,
-            Self::Rename { .. } | Self::ConfirmRemove { .. } => 360.0,
-            Self::Color { .. } => 272.0,
-            Self::Crop(_) => CROP.x + 40.0,
-            Self::Scan(_) => 520.0,
+            Self::Power => 400.0,
+            Self::GameMenu { .. } => 300.0,
+            Self::Rename { .. } | Self::ConfirmRemove { .. } => 440.0,
+            Self::Color { .. } => 284.0,
+            Self::Crop(_) => CROP.x + 52.0,
+            Self::Scan(_) => 620.0,
         };
         // The height is only known after a first, invisible pass.
         let id = Id::new(("modal", self.layer()));
@@ -156,7 +156,7 @@ impl Modal {
         area.show(ctx, |ui| {
             let backdrop = ui.allocate_rect(screen, Sense::click());
             if !is_menu {
-                ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(120));
+                ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(160));
             } else if backdrop.clicked() || backdrop.secondary_clicked() {
                 return Outcome::Close;
             }
@@ -165,11 +165,12 @@ impl Modal {
             if measured.is_none() {
                 ui.set_opacity(0.0);
             }
-            let padding = if is_menu { 6 } else { 18 };
-            let frame = egui::Frame::new().fill(theme::RAISED).stroke(Stroke::new(1.0_f32, theme::BORDER)).corner_radius(10).inner_margin(padding);
+            let padding = if is_menu { 8 } else { 24 };
+            let radius = if is_menu { 16 } else { 20 };
+            let frame = egui::Frame::new().fill(theme::SURFACE).stroke(Stroke::new(1.0_f32, theme::HAIRLINE)).corner_radius(radius).inner_margin(padding);
             let body = Rect::from_min_size(place.min, size);
             ui.interact(body, id.with("body"), Sense::click()); // keeps clicks off the backdrop
-            drop_shadow(ui.painter(), body, 10);
+            drop_shadow(ui.painter(), body, radius);
             let shown = frame.show(&mut ui, |ui| {
                 ui.set_width(width - 2.0 * padding as f32 - 2.0);
                 ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
@@ -198,13 +199,18 @@ impl Modal {
     }
 }
 
+fn dialog_title(ui: &mut Ui, text: &str) {
+    ui.label(egui::RichText::new(text).font(fonts::semibold(22.0)).color(theme::TEXT));
+    ui.add_space(16.0);
+}
+
 fn caption(ui: &mut Ui, text: &str, gap: f32) {
-    ui.label(egui::RichText::new(text).font(fonts::semibold(12.0)).color(theme::TEXT_SECONDARY));
+    ui.label(egui::RichText::new(text).font(fonts::semibold(13.0)).color(theme::TEXT_SECONDARY));
     ui.add_space(gap);
 }
 
 fn paragraph(ui: &mut Ui, text: &str, gap: f32) {
-    ui.label(egui::RichText::new(text).font(fonts::regular(13.0)).color(theme::TEXT_SECONDARY));
+    ui.label(egui::RichText::new(text).font(fonts::regular(14.5)).color(theme::TEXT_SECONDARY));
     ui.add_space(gap);
 }
 
@@ -224,7 +230,7 @@ fn buttons(ui: &mut Ui, kit: &mut Kit, labels: [(&str, ButtonStyle); 2]) -> Opti
 
 fn power(ui: &mut Ui, kit: &mut Kit, model: &Model, commands: &mut Vec<Cmd>) -> Outcome {
     let mut outcome = Outcome::Keep;
-    caption(ui, "Power", 10.0);
+    dialog_title(ui, "Power");
     for (i, (icon, color, text, command)) in [
         (Icon::Minimize, theme::TEXT_MUTED, "Minimize", Cmd::Minimize),
         (Icon::ExitToDesktop, theme::INFORMATION, "Exit to Desktop", Cmd::CloseWindow),
@@ -233,17 +239,17 @@ fn power(ui: &mut Ui, kit: &mut Kit, model: &Model, commands: &mut Vec<Cmd>) -> 
     .into_iter()
     .enumerate()
     {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
         let id = ui.id().with(text);
         // Leaving for the desktop is what people open this for.
         if i == 1 {
             kit.nav.prefer(id);
         }
-        let (response, clicked) = kit.interact(ui, id, rect, 8.0);
+        let (response, clicked) = kit.interact(ui, id, rect, 12.0);
         let fill = if response.hovered() { theme::BORDER } else { theme::HOVER };
-        ui.painter().rect_filled(rect, 8.0, fill);
+        ui.painter().rect_filled(rect, 12.0, fill);
         kit.icons.paint(ui.painter(), icon, Rect::from_center_size(rect.left_center() + vec2(24.0, 0.0), Vec2::splat(20.0)), color);
-        ui.painter().text(rect.left_center() + vec2(46.0, 0.0), Align2::LEFT_CENTER, text, fonts::semibold(14.0), theme::TEXT);
+        ui.painter().text(rect.left_center() + vec2(46.0, 0.0), Align2::LEFT_CENTER, text, fonts::semibold(16.0), theme::TEXT);
         if clicked {
             commands.push(command);
             outcome = Outcome::Close;
@@ -252,11 +258,11 @@ fn power(ui: &mut Ui, kit: &mut Kit, model: &Model, commands: &mut Vec<Cmd>) -> 
     }
     ui.add_space(4.0);
     let hint = format!(
-        "Controller: D-Pad + {} to choose, {} to cancel. Keyboard: arrow keys + Enter, Esc to cancel.",
+        "{} to choose, {} to cancel",
         model.label(Action::Confirm),
         model.label(Action::Back)
     );
-    ui.vertical_centered(|ui| ui.label(egui::RichText::new(hint).font(fonts::regular(10.0)).color(theme::TEXT_MUTED)));
+    ui.vertical_centered(|ui| ui.label(egui::RichText::new(hint).font(fonts::regular(14.0)).color(theme::TEXT_MUTED)));
     outcome
 }
 
@@ -265,16 +271,16 @@ fn game_menu(ui: &mut Ui, kit: &mut Kit, model: &mut Model, id: i64) -> Outcome 
     let title = tile.game.title.clone();
     let (can_revert_art, can_revert_background) = (tile.previous_artwork.is_some(), tile.game.custom_background_path.is_some());
     let mut item = |ui: &mut Ui, text: &str, enabled: bool| {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
         let color = if enabled { theme::TEXT } else { theme::TEXT_MUTED };
         let clicked = enabled && {
-            let (response, clicked) = kit.interact(ui, ui.id().with(text), rect.shrink(2.0), 6.0);
+            let (response, clicked) = kit.interact(ui, ui.id().with(text), rect.shrink2(vec2(2.0, 1.0)), 8.0);
             if response.hovered() {
-                ui.painter().rect_filled(rect.shrink(2.0), 6.0, theme::HOVER);
+                ui.painter().rect_filled(rect.shrink2(vec2(2.0, 1.0)), 8.0, theme::HOVER);
             }
             clicked
         };
-        ui.painter().text(rect.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, text, fonts::regular(13.0), color);
+        ui.painter().text(rect.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, text, fonts::regular(15.0), color);
         clicked
     };
     let line = |ui: &mut Ui| {
@@ -319,7 +325,7 @@ fn game_menu(ui: &mut Ui, kit: &mut Kit, model: &mut Model, id: i64) -> Outcome 
 }
 
 fn rename(ui: &mut Ui, kit: &mut Kit, model: &mut Model, id: i64, title: &mut String, opened: &mut bool) -> Outcome {
-    caption(ui, "Rename Game", 10.0);
+    dialog_title(ui, "Rename Game");
     let width = ui.available_width();
     let response = kit.text_field(ui, "title", title, width);
     if !std::mem::replace(opened, true) {
@@ -344,8 +350,8 @@ fn rename(ui: &mut Ui, kit: &mut Kit, model: &mut Model, id: i64, title: &mut St
 
 fn confirm_remove(ui: &mut Ui, kit: &mut Kit, model: &mut Model, id: i64) -> Outcome {
     let Some(tile) = model.library.get(id) else { return Outcome::Close };
-    caption(ui, "Remove Game", 10.0);
-    ui.label(egui::RichText::new(format!("Remove \"{}\" from Cartridge OS?", tile.game.title)).font(fonts::semibold(15.0)).color(theme::TEXT));
+    dialog_title(ui, "Remove Game");
+    ui.label(egui::RichText::new(format!("Remove “{}” from Cartridge OS?", tile.game.title)).font(fonts::semibold(15.0)).color(theme::TEXT));
     ui.add_space(8.0);
     paragraph(ui, "This only removes it from the library — the game itself isn't touched.", 18.0);
     match buttons(ui, kit, [("Remove", ButtonStyle::Solid(theme::ERROR)), ("Cancel", ButtonStyle::Secondary)]) {
@@ -364,7 +370,7 @@ fn color_texts(color: Color32) -> (String, [String; 3]) {
 
 fn color_picker(ui: &mut Ui, kit: &mut Kit, model: &mut Model, slot: ColorSlot, color: &mut Hsva, hex: &mut String, rgb: &mut [String; 3]) -> Outcome {
     const SIDE: f32 = 200.0;
-    caption(ui, if slot == ColorSlot::Start { "Pick the start color" } else { "Pick the end color" }, 14.0);
+    dialog_title(ui, if slot == ColorSlot::Start { "Start color" } else { "End color" });
     let hue = |h: f32| Color32::from(Hsva::new(h, 1.0, 1.0, 1.0));
     let mut moved = false;
 
@@ -506,11 +512,12 @@ impl CropView {
 impl Crop {
     fn show(&mut self, ui: &mut Ui, kit: &mut Kit, model: &mut Model) -> Outcome {
         let hint = format!(
-            "This image doesn't match the tile's shape — this is what will show on the tile. Drag/slider or right stick/D-pad to reposition and zoom, {} to confirm, {} to cancel.",
+            "Drag or use the right stick to move the picture. The slider or D-pad zooms. {} to use it, {} to cancel.",
             model.label(Action::Confirm),
             model.label(Action::Back)
         );
-        paragraph(ui, &hint, 12.0);
+        dialog_title(ui, "Fit Artwork");
+        paragraph(ui, &hint, 14.0);
         let texture = self.texture.get_or_insert_with(|| {
             // Plenty for a 300 point window at full zoom, and within every GPU's limit.
             let preview = self.image.thumbnail(2048, 2048).into_rgba8();
@@ -575,12 +582,11 @@ impl Scan {
     }
 
     fn show(&mut self, ui: &mut Ui, kit: &mut Kit, model: &mut Model) -> Outcome {
-        ui.label(egui::RichText::new("Found Possible Games").font(fonts::semibold(16.0)).color(theme::TEXT));
-        ui.add_space(12.0);
+        dialog_title(ui, "Possible Games Found");
         paragraph(ui, "These look like games but weren't found through a launcher — check the ones that actually are games before adding.", 12.0);
         scan_directory_row(kit, ui, model, |_, _| {});
         ui.add_space(12.0);
-        kit.toggle(ui, "Scan whole drive (finds games installed a few folders deep — slower)", 12.0, &mut model.recursive_scan);
+        kit.toggle(ui, "Scan whole drive (finds games installed a few folders deep — slower)", 14.0, &mut model.recursive_scan);
         ui.add_space(14.0);
         // Covers the list, the toggle and the Browse button alike.
         if (&self.directory, self.recursive) != (&model.scan_directory, model.recursive_scan) {
@@ -600,18 +606,18 @@ impl Scan {
         list.show(ui, |ui| {
             ui.set_min_height(height);
             let message = match (self.scanning, self.found.is_empty()) {
-                (true, _) => Some("Scanning..."),
+                (true, _) => Some("Scanning…"),
                 (false, true) => Some("Nothing new found here."),
                 _ => None,
             };
             if let Some(message) = message {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-                ui.painter().text(rect.center(), Align2::CENTER_CENTER, message, fonts::regular(13.0), theme::TEXT_MUTED);
+                ui.painter().text(rect.center(), Align2::CENTER_CENTER, message, fonts::regular(15.0), theme::TEXT_MUTED);
                 return;
             }
             egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 for (i, (game, ticked)) in self.found.iter_mut().enumerate() {
-                    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 46.0), Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 54.0), Sense::hover());
                     let (response, clicked) = kit.interact(ui, ui.id().with(i), rect.shrink(4.0), 6.0);
                     if clicked {
                         *ticked = !*ticked;
@@ -623,8 +629,8 @@ impl Scan {
                     checkbox(ui, box_rect, *ticked, kit.theme.accent);
                     let left = box_rect.right() + 12.0;
                     let width = rect.right() - 8.0 - left;
-                    text_elided(ui.painter(), pos2(left, rect.center().y), Align2::LEFT_BOTTOM, &game.title, fonts::semibold(13.0), theme::TEXT, width);
-                    text_elided(ui.painter(), pos2(left, rect.center().y + 1.0), Align2::LEFT_TOP, &game.executable_path, fonts::regular(11.0), theme::TEXT_MUTED, width);
+                    text_elided(ui.painter(), pos2(left, rect.center().y), Align2::LEFT_BOTTOM, &game.title, fonts::semibold(15.0), theme::TEXT, width);
+                    text_elided(ui.painter(), pos2(left, rect.center().y + 1.0), Align2::LEFT_TOP, &game.executable_path, fonts::regular(13.0), theme::TEXT_MUTED, width);
                 }
             });
         });

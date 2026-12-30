@@ -60,7 +60,7 @@ impl Overlay {
                     ("  Cursor Locked", fonts::regular(11.0), accent),
                 ]);
             }
-            let mut kit = Kit { nav: &mut self.nav, icons: &mut self.icons, theme: model.theme };
+            let mut kit = Kit { nav: &mut self.nav, icons: &mut self.icons, theme: model.theme, text: 13.0 };
             for (text, style, chosen) in [
                 ("Return to Cartridge OS", ButtonStyle::Primary, Cmd::ReturnToLauncher),
                 ("Resume Game", ButtonStyle::Primary, Cmd::ResumeGame),

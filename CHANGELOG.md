@@ -13,7 +13,7 @@ here.
 
 - Add entries under **[Unreleased]** as user-facing changes land — don't batch it all up at
   release time, it's easy to forget what shipped three weeks ago.
-- When cutting a release (bumping `<Version>` in `CartridgeOS.Launcher.csproj`), rename
+- When cutting a release (bumping `version` in `rust/Cargo.toml`, `installer/CartridgeOS.iss` and `version.json`), rename
   `[Unreleased]` to the new version + today's date, and start a fresh empty `[Unreleased]` above
   it.
 - Skip pure dev/internal changes (refactors, self-checks, dependency bumps with no visible
@@ -21,7 +21,13 @@ here.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-30
+
 ### Added
+- Settings is a page of its own at the top, next to Home, Recently Played and Library.
+- Q and E switch pages on the keyboard.
+- A message in the launcher when a game can't be started. It used to be a Windows notification,
+  hidden behind the fullscreen window.
 - Launching a game now shows a fullscreen splash with that game's own artwork and a subtle zoom
   animation (PS5 / Steam Big Picture-style), covering the gap before the game's window appears,
   instead of dropping straight to the desktop. Cartridge OS still minimizes to tray as before
@@ -30,10 +36,21 @@ here.
   matching the Android/Pixel-style power menu look.
 
 ### Changed
+- New look for the whole launcher: artwork fills the screen, games are bigger, and text is easier
+  to read from the couch.
+- Home: the selected game's name is above its tile and the time played below it. Now playing sits
+  above the right end of the row. Games that don't fit are stacked in a folder that opens Library.
+- Home: clicking the selected tile starts the game. The separate Play button is gone.
+- Messages stack under the clock instead of covering the top of the screen.
+- Cartridge OS has been rewritten in Rust. The setup file is much smaller and nothing else needs
+  to be installed. Your library, settings and artwork are kept.
 - Power menu items are now color-coded by severity (neutral for Minimize, informational for
   Exit to Desktop, brand color for Shut Down Cartridge OS) and the keyboard/controller focus
   highlight now tints in that same color, so it's clearer what you're about to select while
   navigating.
+
+### Fixed
+- Closing the on-screen search keyboard with Done threw the search away.
 
 ## [1.2.0] - 2026-08-22
 

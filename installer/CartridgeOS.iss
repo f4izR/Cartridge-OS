@@ -4,7 +4,7 @@
 ; start at user logon. Requires admin (Program Files + service install).
 
 #define MyAppName "Cartridge OS"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.3.0"
 #define MyAppExeName "CartridgeOS.Launcher.exe"
 #define MyServiceExeName "CartridgeOS.Service.exe"
 #define MyServiceName "CartridgeOS"
@@ -33,6 +33,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "autostart"; Description: "Start {#MyAppName} automatically when you sign in"; GroupDescription: "Startup:"; Flags: checkedonce
+
+[InstallDelete]
+; Versions up to 1.2.0 were .NET builds with hundreds of files this one doesn't use. Everything the
+; user made (library, settings, artwork) lives in %LOCALAPPDATA%\CartridgeOS and isn't touched.
+Type: filesandordirs; Name: "{app}\Launcher"
+Type: filesandordirs; Name: "{app}\Service"
 
 [Files]
 Source: "publish\Launcher\*"; DestDir: "{app}\Launcher"; Flags: ignoreversion recursesubdirs createallsubdirs

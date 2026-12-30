@@ -19,13 +19,23 @@ pub const HOVER: Color32 = Color32::from_rgb(0x24, 0x2B, 0x35);
 pub const BORDER: Color32 = Color32::from_rgb(0x30, 0x39, 0x46);
 pub const TEXT: Color32 = Color32::from_rgb(0xFB, 0xFB, 0xFB);
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0xBC, 0xC1, 0xC9);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x76, 0x7D, 0x88);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x8D, 0x94, 0x9F);
+/// Quieter text over artwork, where a fixed grey would clash.
+pub const TEXT_SOFT: Color32 = Color32::from_rgba_premultiplied(0xC4, 0xC4, 0xC4, 0xC4);
+/// Behind whatever is current or pressable over artwork.
+pub const PILL: Color32 = Color32::from_rgba_premultiplied(0x34, 0x34, 0x34, 0x34);
+/// See-through panels over artwork.
+pub const GLASS: Color32 = Color32::from_rgba_premultiplied(0x0D, 0x0F, 0x14, 0xD2);
+/// Cards on the pages that dim the artwork.
+pub const CARD: Color32 = Color32::from_rgba_premultiplied(0x16, 0x1A, 0x20, 0xCC);
+/// Keeps small outlined labels readable on bright artwork.
+pub const SHADE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 0x40);
+/// The hairline that separates a picture from what is behind it.
+pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(0x18, 0x18, 0x18, 0x18);
 pub const ON_ACCENT: Color32 = Color32::from_rgb(0x07, 0x10, 0x14);
 pub const SUCCESS: Color32 = Color32::from_rgb(0x45, 0xD6, 0x9A);
 pub const ERROR: Color32 = Color32::from_rgb(0xF0, 0x5D, 0x68);
 pub const INFORMATION: Color32 = Color32::from_rgb(0x49, 0xC1, 0xED);
-/// The pale blue used for text over artwork.
-pub const ICE: Color32 = Color32::from_rgb(0xD7, 0xE9, 0xFF);
 
 /// The accent colours and everything derived from them.
 #[derive(Debug, Clone, Copy, PartialEq)]

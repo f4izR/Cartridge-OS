@@ -285,12 +285,9 @@ impl App {
             Ok(process) => process,
             Err(_) => {
                 self.stop_launching(id);
-                if let Some(tray) = &self.tray {
-                    tray.balloon(
-                        &format!("Couldn't launch {title}"),
-                        "The game's executable is missing or you don't have permission to run it.",
-                    );
-                }
+                self.model.show_error(format!(
+                    "Couldn’t start {title}. Its file is missing, or you don’t have permission to run it."
+                ));
                 return;
             }
         };
@@ -492,7 +489,7 @@ impl App {
         if !pressed || (event.repeat && !matches!(action, Action::Up | Action::Down | Action::Left | Action::Right)) {
             return true;
         }
-        let nothing_open = !state.settings_open && !state.search_open && !state.has_modal();
+        let nothing_open = !state.can_go_back(&self.model) && !state.has_modal();
         let action = if action == Action::Back && nothing_open { Action::Power } else { action };
         self.launcher_action(action);
         true
@@ -749,6 +746,8 @@ fn key_action(key: &Key, typing: bool, alt: bool) -> Option<Action> {
         Key::Named(NamedKey::F4) if !alt => Action::Power,
         Key::Character(c) if c.eq_ignore_ascii_case("a") => Action::Left,
         Key::Character(c) if c.eq_ignore_ascii_case("d") => Action::Right,
+        Key::Character(c) if c.eq_ignore_ascii_case("q") => Action::PreviousTab,
+        Key::Character(c) if c.eq_ignore_ascii_case("e") => Action::NextTab,
         _ => return None,
     };
     Some(action)

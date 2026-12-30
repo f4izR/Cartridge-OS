@@ -1,15 +1,20 @@
+//! Messages stacked under the clock.
+
 use super::fonts;
-use super::widgets::{card, elided, glyph_button};
+use super::widgets::{drop_shadow, ease_out_cubic, elided, glyph_button};
+use super::Layout;
 use crate::model::Model;
 use crate::services::theme;
-use egui::{pos2, vec2, Align2, Color32, Context, CursorIcon, Id, Order, Rect, Sense};
+use egui::{pos2, vec2, Align2, Color32, Context, CursorIcon, Id, Order, Rect, Sense, Stroke, StrokeKind, Vec2};
 
-struct Banner<'a> {
+const WIDTH: f32 = 380.0;
+const PADDING: f32 = 12.0;
+const ICON: f32 = 36.0;
+const RADIUS: f32 = 14.0;
+
+struct Toast<'a> {
     id: &'static str,
-    /// Distance from the top, or from the bottom when negative.
-    offset: f32,
-    fill: Color32,
-    ink: Color32,
+    color: Color32,
     glyph: &'a str,
     text: &'a str,
     button: Option<(&'a str, bool)>,
@@ -22,32 +27,25 @@ enum Click {
     Button,
 }
 
-pub fn show(ctx: &Context, model: &mut Model) {
+pub fn show(ctx: &Context, layout: Layout, model: &mut Model) {
+    let mut corner = pos2(layout.screen.right() - layout.margin, layout.header_row().bottom() + 24.0 * layout.text);
     if let Some((text, _)) = &model.error {
-        let banner = Banner { id: "error", offset: 20.0, fill: theme::ERROR, ink: Color32::WHITE, glyph: "\u{E783}", text, button: None };
-        if banner.show(ctx) == Click::Dismiss {
+        let toast = Toast { id: "error", color: theme::ERROR, glyph: "\u{E783}", text, button: None };
+        if toast.show(ctx, &mut corner) == Click::Dismiss {
             model.error = None;
         }
     }
     if let Some((text, _)) = &model.status {
-        let banner = Banner { id: "status", offset: 70.0, fill: theme::SUCCESS, ink: Color32::BLACK, glyph: "\u{E73E}", text, button: None };
-        if banner.show(ctx) == Click::Dismiss {
+        let toast = Toast { id: "status", color: theme::SUCCESS, glyph: "\u{E73E}", text, button: None };
+        if toast.show(ctx, &mut corner) == Click::Dismiss {
             model.status = None;
         }
     }
     if let Some(update) = &model.update {
         let text = format!("Cartridge OS {} is available.", update.version);
-        let button = if model.downloading_update { ("Downloading...", false) } else { ("Download", true) };
-        let banner = Banner {
-            id: "update",
-            offset: -20.0,
-            fill: model.theme.accent,
-            ink: Color32::BLACK,
-            glyph: "\u{E895}",
-            text: &text,
-            button: Some(button),
-        };
-        match banner.show(ctx) {
+        let button = if model.downloading_update { ("Downloading…", false) } else { ("Download", true) };
+        let toast = Toast { id: "update", color: model.theme.accent, glyph: "\u{E896}", text: &text, button: Some(button) };
+        match toast.show(ctx, &mut corner) {
             Click::Dismiss => model.update = None,
             Click::Button => model.install_update(),
             Click::None => {}
@@ -55,39 +53,57 @@ pub fn show(ctx: &Context, model: &mut Model) {
     }
 }
 
-impl Banner<'_> {
-    fn show(&self, ctx: &Context) -> Click {
-        let screen = ctx.content_rect();
-        let area = egui::Area::new(Id::new(self.id)).order(Order::Tooltip).fixed_pos(screen.min);
+impl Toast<'_> {
+    /// Draws it with its top right corner at `corner`, then moves `corner` below it.
+    fn show(&self, ctx: &Context, corner: &mut egui::Pos2) -> Click {
+        let at = *corner;
+        // Slides in from the right. Forgotten once the message is gone, so the next one slides in too.
+        let (id, frame) = (Id::new(self.id), ctx.cumulative_pass_nr());
+        let now = ctx.input(|i| i.time);
+        let since = ctx.data_mut(|d| {
+            let seen = d.get_temp::<(u64, f64)>(id).filter(|(last, _)| frame <= last + 2);
+            let since = seen.map_or(now, |(_, since)| since);
+            d.insert_temp(id, (frame, since));
+            since
+        });
+        let t = ease_out_cubic((now - since) as f32 / 0.25);
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+        let area = egui::Area::new(id).order(Order::Tooltip).fixed_pos(ctx.content_rect().min).constrain(false);
         area.show(ctx, |ui| {
+            ui.set_opacity(t);
             let painter = ui.painter().clone();
-            let text = elided(&painter, self.text, fonts::regular(13.0), self.ink, 520.0, 3);
-            let label = self.button.map(|(label, _)| painter.layout_no_wrap(label.into(), fonts::semibold(13.0), theme::TEXT));
-            let button_width = label.as_ref().map_or(0.0, |l| l.size().x + 34.0);
-            let size = vec2(26.0 + text.size().x + button_width + 34.0 + 32.0, text.size().y.max(24.0) + 20.0);
-            let y = if self.offset >= 0.0 { screen.top() + self.offset } else { screen.bottom() + self.offset - size.y };
-            let rect = Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, y), size);
+            let left = PADDING + ICON + 14.0;
+            let text = elided(&painter, self.text, fonts::regular(15.0), theme::TEXT, WIDTH - left - 44.0, 4);
+            let button_height = if self.button.is_some() { 46.0 } else { 0.0 };
+            let line = text.size().y.max(ICON);
+            let size = vec2(WIDTH, line + 2.0 * PADDING + button_height);
+            let rect = Rect::from_min_size(pos2(at.x - WIDTH + 24.0 * (1.0 - t), at.y), size);
+            corner.y = rect.bottom() + 10.0;
             ui.allocate_rect(rect, Sense::click());
-            painter.rect_filled(rect, 10.0, self.fill);
+            drop_shadow(&painter, rect, RADIUS as u8);
+            painter.rect(rect, RADIUS, theme::SURFACE, Stroke::new(1.0_f32, theme::HAIRLINE), StrokeKind::Inside);
 
-            let left = rect.left_center() + vec2(16.0, 0.0);
-            painter.text(left, Align2::LEFT_CENTER, self.glyph, fonts::icon(16.0), self.ink);
-            painter.galley(pos2(left.x + 26.0, rect.center().y - text.size().y / 2.0), text, self.ink);
-            let close = Rect::from_center_size(rect.right_center() - vec2(28.0, 0.0), vec2(24.0, 24.0));
+            let icon = Rect::from_min_size(rect.min + Vec2::splat(PADDING), Vec2::splat(ICON));
+            painter.rect_filled(icon, RADIUS - PADDING + 6.0, self.color.gamma_multiply(0.18));
+            painter.text(icon.center(), Align2::CENTER_CENTER, self.glyph, fonts::icon(17.0), self.color);
+            painter.galley(pos2(rect.left() + left, rect.top() + PADDING + (line - text.size().y) / 2.0), text, theme::TEXT);
+
             let mut click = Click::None;
-            if let (Some(label), Some((_, enabled))) = (label, self.button) {
-                let button = Rect::from_min_max(
-                    pos2(close.left() - 10.0 - label.size().x - 20.0, rect.center().y - 14.0),
-                    pos2(close.left() - 10.0, rect.center().y + 14.0),
-                );
+            if let Some((label, enabled)) = self.button {
+                let ink = if enabled { theme::ON_ACCENT } else { theme::TEXT_SECONDARY };
+                let label = painter.layout_no_wrap(label.into(), fonts::semibold(14.0), ink);
+                let button = Rect::from_min_size(pos2(rect.left() + left, rect.bottom() - PADDING - 36.0), vec2(label.size().x + 32.0, 36.0));
+                painter.rect_filled(button, 18.0, if enabled { self.color } else { theme::HOVER });
+                painter.galley(button.center() - label.size() / 2.0, label, ink);
                 let response = ui.interact(button, ui.id().with("button"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-                card(&painter, button, 6.0);
-                painter.galley(button.center() - label.size() / 2.0, label, theme::TEXT);
                 if response.clicked() && enabled {
                     click = Click::Button;
                 }
             }
-            if glyph_button(ui, "dismiss", close, "\u{E711}", 14.0, self.ink, None).on_hover_text("Dismiss").clicked() {
+            let close = Rect::from_center_size(pos2(rect.right() - 24.0, icon.center().y), Vec2::splat(32.0));
+            if glyph_button(ui, "dismiss", close, "\u{E711}", 12.0, theme::TEXT_SECONDARY, Some(theme::HOVER)).on_hover_text("Dismiss").clicked() {
                 click = Click::Dismiss;
             }
             click

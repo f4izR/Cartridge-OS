@@ -1,10 +1,10 @@
 # Building the installer
 
-Requires Inno Setup 6 (`choco install innosetup -y`, needs an elevated shell).
+Requires Inno Setup 6 (`winget install JRSoftware.InnoSetup --scope user`).
 
 ```
 powershell -ExecutionPolicy Bypass -File installer\publish.ps1
-"C:\ProgramData\chocolatey\bin\ISCC.exe" installer\CartridgeOS.iss
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\CartridgeOS.iss
 ```
 
 Output: `installer\output\CartridgeOS-Setup.exe`. Requires admin to run (installs to

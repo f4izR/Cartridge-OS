@@ -23,8 +23,10 @@ const MAX_SCAN_DIRECTORIES: usize = 5;
 const RESCAN_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const ERROR_TOAST: Duration = Duration::from_secs(6);
 const STATUS_TOAST: Duration = Duration::from_secs(4);
-/// Tiles right of the centred one on Home, before the half-hidden "peek" tile.
-pub const CAROUSEL_SIDE: usize = 6;
+/// Tiles right of the selected one on Home. Whatever comes after them is stacked in one more tile.
+pub const CAROUSEL_SIDE: usize = 5;
+/// Pictures shown in that stack.
+const CAROUSEL_STACK: usize = 4;
 
 const TILE_ASPECT: f64 = 2.0 / 3.0;
 const TILE_ASPECT_TOLERANCE: f64 = 0.05;
@@ -45,9 +47,9 @@ impl Tile {
     pub fn source_label(&self) -> Option<&'static str> {
         let path = self.game.executable_path.to_ascii_lowercase();
         if path.starts_with("steam://") {
-            Some("STEAM")
+            Some("Steam")
         } else if path.starts_with("shell:appsfolder") {
-            Some("XBOX")
+            Some("Xbox")
         } else {
             None
         }
@@ -55,14 +57,16 @@ impl Tile {
 
     pub fn playtime_label(&self) -> String {
         match (self.game.total_playtime_minutes / 60, self.game.total_playtime_minutes % 60) {
-            _ if self.game.total_playtime_minutes <= 0 => "Not played yet".into(),
-            (0, minutes) => format!("{minutes}m total"),
-            (hours, minutes) => format!("{hours}h {minutes}m total"),
+            // Started and closed again before a minute was up.
+            (0, ..=0) if self.game.last_played_utc.is_some() => "Under 1m".into(),
+            (..=0, ..=0) => "None yet".into(),
+            (0, minutes) => format!("{minutes}m"),
+            (hours, minutes) => format!("{hours}h {minutes}m"),
         }
     }
 
     pub fn last_played_label(&self) -> String {
-        self.game.last_played_utc.map_or_else(|| "Never played".into(), |at| ago(Utc::now(), at))
+        self.game.last_played_utc.map_or_else(|| "Never".into(), |at| ago(Utc::now(), at))
     }
 
     /// The wide picture for this game, if there is one on disk.
@@ -136,12 +140,11 @@ impl Library {
         }
         let centre = position(&games, self.selected);
         let side = CAROUSEL_SIDE.min(games.len() - 1); // never the same game twice
-        let has_peek = games.len() > side + 1;
-        let shown = side + 1 + has_peek as usize;
+        let game = |offset: usize| games[(centre + offset) % games.len()];
         Carousel {
-            slots: (0..shown).map(|offset| games[(centre + offset) % games.len()]).collect(),
-            has_peek,
-            label: format!("{} / {}", centre + 1, games.len()),
+            slots: (0..=side).map(game).collect(),
+            stack: (side + 1..games.len()).take(CAROUSEL_STACK).map(game).collect(),
+            stacked: games.len() - side - 1,
         }
     }
 
@@ -178,10 +181,12 @@ pub fn position(ids: &[i64], selected: Option<i64>) -> usize {
 
 #[derive(Default, Debug, PartialEq)]
 pub struct Carousel {
-    /// Ids from the centred game rightwards.
+    /// Ids from the selected game rightwards.
     pub slots: Vec<i64>,
-    pub has_peek: bool,
-    pub label: String,
+    /// The first few games that didn't fit in the row.
+    pub stack: Vec<i64>,
+    /// How many didn't fit altogether.
+    pub stacked: usize,
 }
 
 #[derive(Default)]
@@ -358,9 +363,9 @@ impl Model {
         self.controller != ControllerKind::Keyboard
     }
 
-    /// (glyph, percent) for the header, the controller's battery first.
-    pub fn battery(&self) -> Option<(&'static str, u8)> {
-        self.controller_battery.map(|p| ("🎮", p)).or(self.device_battery.map(|p| ("💻", p)))
+    /// (is it the controller's, percent) for the header, the controller's battery first.
+    pub fn battery(&self) -> Option<(bool, u8)> {
+        self.controller_battery.map(|p| (true, p)).or(self.device_battery.map(|p| (false, p)))
     }
 
     pub fn uptime_label(&self) -> String {
@@ -873,10 +878,11 @@ mod tests {
     fn carousel_wraps_and_never_repeats() {
         let mut l = library(3);
         l.selected = Some(3);
-        assert_eq!(l.carousel(), Carousel { slots: vec![3, 1, 2], has_peek: false, label: "3 / 3".into() });
+        assert_eq!(l.carousel(), Carousel { slots: vec![3, 1, 2], ..Default::default() });
         let big = library(20).carousel();
-        assert_eq!((big.slots, big.has_peek), ((1..=8).collect(), true));
-        assert_eq!(library(8).carousel().slots.len(), 8);
+        assert_eq!((big.slots, big.stack, big.stacked), ((1..=6).collect(), vec![7, 8, 9, 10], 14));
+        let seven = library(7).carousel();
+        assert_eq!((seven.slots.len(), seven.stack, seven.stacked), (6, vec![7], 1));
         assert_eq!(library(0).carousel(), Carousel::default());
 
         assert!(l.step_home(1));
@@ -917,10 +923,12 @@ mod tests {
         let at = |minutes: i64| ago(DateTime::from_timestamp(1_000_000, 0).unwrap(), DateTime::from_timestamp(1_000_000 - minutes * 60, 0).unwrap());
         assert_eq!([at(-5), at(0), at(59), at(60), at(1439), at(2880)], ["Just now", "Just now", "59m ago", "1h ago", "23h ago", "2d ago"]);
         let mut tile = Tile::new(Game::new("x", "steam://rungameid/1"));
-        assert_eq!(tile.source_label(), Some("STEAM"));
-        assert_eq!(tile.playtime_label(), "Not played yet");
+        assert_eq!(tile.source_label(), Some("Steam"));
+        assert_eq!(tile.playtime_label(), "None yet");
+        tile.game.last_played_utc = DateTime::from_timestamp(0, 0);
+        assert_eq!(tile.playtime_label(), "Under 1m");
         tile.game.total_playtime_minutes = 125;
-        assert_eq!(tile.playtime_label(), "2h 5m total");
+        assert_eq!(tile.playtime_label(), "2h 5m");
     }
 
     #[test]

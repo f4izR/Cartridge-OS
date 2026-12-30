@@ -63,7 +63,7 @@ The launcher window opens fullscreen, borderless, and always-on-top — that's i
 
 ### Building your library
 
-Three ways to add games, all in **Settings → Library** (gear icon, top-right):
+Three ways to add games, all in **Settings → Library** (the last page at the top, or Tab / View):
 
 - **Scan for Games** — checks Steam, Epic, Riot, GOG, Ubisoft Connect, EA App, and Battle.net for anything installed, and adds it automatically. Safe to click any time; it skips launchers you don't have and games already in your library. It also re-runs on its own every 15 minutes, so newly-installed games show up without you doing anything.
 - **Find More Games** — looks for games *not* tied to any launcher: standalone/DRM-free installs and Xbox app/PC Game Pass/Microsoft Store titles. By default it sweeps Program Files across every drive; the **Scan Directory** picker above the button lets you point it at a specific folder instead (an NVIDIA-style combo box of your last 5 picks, plus Browse...). Because this is a best-effort guess rather than a certainty, it shows you a checklist first — everything starts **unchecked**, so tick only what's actually a game, use **Select All**/**Unselect All** if that's faster, then **Add Selected**.
@@ -71,19 +71,21 @@ Three ways to add games, all in **Settings → Library** (gear icon, top-right):
 
 ### Screens
 
-Three screens, switchable via the top-center nav pill (mouse click, or gamepad L1/R1):
+Four pages, listed at the top centre (mouse click, gamepad L1/R1, or Q/E on the keyboard):
 
-- **Home** — the default screen. Selected game's own artwork fills the background; an infinite PS5-style carousel at the bottom lets you browse and launch.
-- **Recently Played** — a "Continue Playing" card for the last game you played, a 2x2 grid of the next 4, and a System Overview panel (games installed, storage used, session uptime).
-- **Library** — the full, searchable grid of everything in your collection.
+- **Home** — the default screen. The selected game's artwork fills the background, its name sits above its tile, and the time you've played it below. The other games follow in an endless row, with whatever doesn't fit stacked in a folder that opens the Library. What's playing on the PC shows above the right end of the row.
+- **Recently Played** — a big card with a Continue button for the last game you played, the four before it, and a This PC panel (games installed, how long the launcher has been open, storage used).
+- **Library** — the full, searchable wall of everything in your collection.
+- **Settings** — everything you can change. Back (B / Esc) returns to the page you came from.
 
 ### Navigating
 
 | Action | Controller | Keyboard | Mouse |
 |---|---|---|---|
 | Move around a screen | D-pad / left stick | Arrow keys | Click a tile |
-| Switch Home / Recently Played / Library | L1 / R1 | — | Click the nav pill |
-| Launch the selected game | A | Enter / Space | Double-click / Play button |
+| Switch Home / Recently Played / Library / Settings | L1 / R1 | Q / E | Click the page's name |
+| Settings and back | View / Share | Tab | Click Settings |
+| Launch the selected game | A | Enter / Space | Click the selected tile on Home, or double-click any tile |
 | Add a game | Y | Insert | Settings → Add Game |
 | Per-game menu (change wallpaper, revert, delete) | Menu/Start/Options | Apps key | Right-click a tile |
 | Move the cursor | Right stick | — | — |
@@ -233,7 +235,16 @@ CartridgeOS.Launcher.exe --ipc-ping           # the background service is runnin
 
 ## 📝 Release Notes
 
-### Unreleased
+### 1.3.0
+
+- Changed: new look for the whole launcher. Artwork fills the screen, games are bigger, and Settings is a page of its own instead of a side panel.
+- Changed: the name of the selected game is above its tile and the time played below; "now playing" moved above the right end of the row.
+- Added: Q / E switch pages on the keyboard.
+- Added: a message in the launcher when a game can't be started (it used to be a Windows notification, hidden behind the fullscreen window).
+- Fixed: closing the on-screen search keyboard with Done threw the search away.
+- Changed: rewritten in Rust. The setup file is much smaller, and your library, settings and artwork are kept.
+
+### 1.2.0
 
 - Fixed: "Quit Game" from the in-game overlay could silently do nothing for games launched via a stub/updater exe (e.g. Plants vs Zombies) — it now also closes the real game process, not just the already-exited stub.
 - Fixed: the launcher window could get stuck behind another app after alt-tabbing away from it.

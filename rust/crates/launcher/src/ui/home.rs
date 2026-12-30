@@ -1,24 +1,29 @@
-use super::widgets::{card, circle_button, ease_out_cubic, elided, horizontal_gradient, lerp_color, picture, text_elided};
-use super::{fonts, text_run, Cmd, State};
+//! The game carousel: the selected game's name over its tile, what was played under it, and what is
+//! playing on the PC at the right.
+
+use super::widgets::{accent_ring, ease_out_cubic, elided, picture, text_elided};
+use super::{fonts, Cmd, Layout, Screen, State};
 use crate::input::Action;
-use crate::model::Model;
+use crate::model::{Carousel, Model};
 use crate::services::media::MediaCommand;
 use crate::services::theme;
 use crate::ui::icons::Icon;
-use egui::{pos2, vec2, Align2, Color32, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{pos2, vec2, Align2, Color32, CursorIcon, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-const CENTRE: Vec2 = vec2(260.0, 390.0);
-const SIDE: Vec2 = vec2(170.0, 255.0);
-const PITCH: f32 = 190.0;
-/// How much of the last, half-hidden tile shows.
-const PEEK: f32 = 130.0;
+/// Sides of the selected game's square tile and of the ones after it.
+const BIG: f32 = 328.0;
+const SMALL: f32 = 220.0;
+const GAP: f32 = 20.0;
+const RADIUS: f32 = 14.0;
+/// Room under the tiles for the played time and the hints.
+const BELOW: f32 = 134.0;
 const SLIDE: f32 = 0.34;
 const POP_IN: f32 = 0.4;
+/// How long the name and the times take to appear for a newly selected game.
+const REVEAL: f32 = 0.3;
 const CYCLE: Duration = Duration::from_secs(8);
-/// #383B42
-const PEEK_SHADE: Color32 = Color32::from_rgb(0x38, 0x3B, 0x42);
 
 /// Where each visible tile is, and where it is sliding to.
 #[derive(Default)]
@@ -27,6 +32,10 @@ pub struct CarouselView {
     slots: Vec<i64>,
     /// The game a press landed on, so a click that slides the carousel can't launch a different one.
     clicked: Option<i64>,
+    /// When the selected game last changed.
+    revealed: Option<Instant>,
+    /// The mouse rests on the row, so it shouldn't move by itself.
+    hovered: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -68,65 +77,69 @@ impl CarouselView {
             };
             tiles.insert(id, moving);
         }
+        if self.slots.first() != slots.first() {
+            self.revealed = Some(now);
+        }
         self.tiles = tiles;
         self.slots = slots.to_vec();
     }
 
     fn animating(&self) -> bool {
         self.tiles.values().any(|t| t.since.elapsed().as_secs_f32() < POP_IN || t.appeared.elapsed().as_secs_f32() < POP_IN)
+            || self.revealed.is_some_and(|at| at.elapsed().as_secs_f32() < 2.0 * REVEAL)
+    }
+
+    /// How far the text for the selected game has faded in. Later parts follow a moment after the first.
+    fn reveal(&self, part: u8) -> f32 {
+        let since = self.revealed.map_or(1.0, |at| at.elapsed().as_secs_f32());
+        ease_out_cubic((since - 0.07 * part as f32) / REVEAL)
     }
 }
 
 /// The tile's place relative to the row's bottom-left corner, for a fractional offset.
 fn tile_rect(offset: f32, scale: f32) -> Rect {
-    let size = CENTRE + (SIDE - CENTRE) * offset.min(1.0);
-    let first = CENTRE.x + PITCH - SIDE.x;
-    let left = if offset <= 1.0 { first * offset } else { first + (offset - 1.0) * PITCH };
-    Rect::from_min_size(pos2(left, -size.y) * scale, size * scale)
+    let size = BIG + (SMALL - BIG) * offset.min(1.0);
+    let left = if offset <= 1.0 { (BIG + GAP) * offset } else { BIG + GAP + (offset - 1.0) * (SMALL + GAP) };
+    Rect::from_min_size(pos2(left, -size) * scale, Vec2::splat(size) * scale)
 }
 
-pub fn show(state: &mut State, ui: &mut Ui, model: &mut Model, scale: f32, commands: &mut Vec<Cmd>) {
-    let area = Rect::from_min_max(ui.max_rect().min + vec2(40.0, 0.0), ui.max_rect().max - vec2(40.0, 84.0));
-    let row_top = area.bottom() - CENTRE.y * scale;
+pub fn show(state: &mut State, ui: &mut Ui, model: &mut Model, layout: Layout, commands: &mut Vec<Cmd>) {
+    let (scale, text) = (layout.scale, layout.text);
+    let row = layout.columns(0.0, layout.screen.bottom() - BELOW * text);
+    let origin = pos2(row.left(), row.bottom());
 
-    music(state, ui, area, model);
+    let side = Rect::from_min_max(pos2(row.right() - 400.0 * text, 0.0), pos2(row.right(), origin.y - SMALL * scale - 24.0 * scale));
+    music(state, ui, side, text, model);
     let carousel = model.library.carousel();
     state.carousel.update(&carousel.slots);
     cycle(state, ui, model);
 
-    // Title block, from the bottom up.
-    if let Some(tile) = model.library.selected() {
-        let painter = ui.painter().clone();
-        let label_y = row_top - 8.0;
-        painter.text(pos2(area.left() + 4.0, label_y), Align2::LEFT_BOTTOM, &carousel.label, fonts::semibold(13.0), theme::ICE.gamma_multiply(0.61));
-        let play_y = label_y - 17.0 - 44.0 - 28.0;
-        let title = elided(&painter, &tile.game.title, fonts::bold(56.0), Color32::WHITE, area.width(), 2);
-        let info_y = play_y - 28.0 - 20.0 - 10.0;
-        let last = painter.text(pos2(area.left(), info_y), Align2::LEFT_CENTER, tile.last_played_label(), fonts::regular(14.0), theme::ICE);
-        painter.text(pos2(last.right() + 20.0, info_y), Align2::LEFT_CENTER, tile.playtime_label(), fonts::regular(14.0), theme::ICE);
-        painter.galley(pos2(area.left(), info_y - 10.0 - 14.0 - title.size().y), title, Color32::WHITE);
+    let Some(tile) = model.library.selected() else {
+        let at = layout.screen.center();
+        ui.painter().text(at, Align2::CENTER_BOTTOM, "No games yet", fonts::semibold(34.0 * text), theme::TEXT);
+        let hint = format!("Press {} to add one, or scan for games in Settings.", model.label(Action::Secondary));
+        ui.painter().text(at + vec2(0.0, 14.0), Align2::CENTER_TOP, hint, fonts::regular(18.0 * text), theme::TEXT_SOFT);
+        return;
+    };
 
-        let centre = pos2(area.left() + 28.0, play_y);
-        if auto_cycles(model) {
-            painter.circle_stroke(centre, 26.5, Stroke::new(3.0_f32, Color32::from_white_alpha(0x26)));
-            let progress = state.cycle_started.elapsed().as_secs_f32() / CYCLE.as_secs_f32();
-            painter.add(arc(centre, 26.5, progress, Stroke::new(3.0_f32, model.theme.accent)));
-        }
-        if circle_button(ui, &mut state.icons, &model.theme, "play", centre, 44.0, Icon::Play, 1.0).clicked() {
-            commands.push(Cmd::LaunchSelected);
-        }
-        let white = Color32::WHITE;
-        text_run(&painter, pos2(area.left() + 70.0, play_y), &[
-            ("Press ", fonts::semibold(15.0), white),
-            (model.label(Action::Confirm), fonts::bold(15.0), white),
-            (" to Play", fonts::semibold(15.0), white),
-        ]);
-    } else {
-        let hint = format!("No games yet. Press {} to add one, or scan for games in Settings.", model.label(Action::Secondary));
-        ui.painter().text(area.center(), Align2::CENTER_CENTER, hint, fonts::regular(16.0), theme::TEXT_SECONDARY);
+    // The name sits on the selected tile, as wide as the row lets it be.
+    let mut painter = ui.painter().clone();
+    let shown = state.carousel.reveal(0);
+    painter.multiply_opacity(shown);
+    let title = elided(&painter, &tile.game.title, fonts::bold(46.0 * text), Color32::WHITE, side.left() - row.left() - 48.0 * scale, 1);
+    let top = origin.y - BIG * scale - 18.0 * scale - title.size().y;
+    painter.galley(pos2(row.left() - 2.0, top + 10.0 * (1.0 - shown)), title, Color32::WHITE);
+
+    let mut left = row.left();
+    for (i, (label, value)) in [("Time played", tile.playtime_label()), ("Last played", tile.last_played_label())].into_iter().enumerate() {
+        let mut painter = ui.painter().clone();
+        painter.multiply_opacity(state.carousel.reveal(1 + i as u8));
+        let label = painter.text(pos2(left, layout.hints_y() - 32.0 * text), Align2::LEFT_CENTER, label, fonts::regular(16.0 * text), theme::TEXT_SOFT);
+        let value = painter.text(pos2(left, layout.hints_y()), Align2::LEFT_CENTER, value, fonts::semibold(24.0 * text), theme::TEXT);
+        left = label.right().max(value.right()) + 48.0 * text;
     }
 
-    tiles(state, ui, model, pos2(area.left(), area.bottom()), scale, carousel.has_peek, commands);
+    tiles(state, ui, model, origin, scale, &carousel, commands);
     if state.carousel.animating() {
         ui.ctx().request_repaint();
     }
@@ -136,9 +149,10 @@ fn auto_cycles(model: &Model) -> bool {
     model.settings.home_carousel_auto_cycle_enabled && model.library.home_games().len() > 1
 }
 
-/// Moves on to the next game every few seconds, unless something covers the carousel.
+/// Moves on to the next game every few seconds, unless something covers the carousel or the mouse is on it.
 fn cycle(state: &mut State, ui: &Ui, model: &mut Model) {
-    if !auto_cycles(model) || state.modal.is_some() || state.settings_open || model.running_title.is_some() || model.dialog_open {
+    let busy = state.modal.is_some() || state.carousel.hovered || model.running_title.is_some() || model.dialog_open;
+    if !auto_cycles(model) || busy {
         return state.reset_cycle();
     }
     if state.cycle_started.elapsed() >= CYCLE {
@@ -148,64 +162,86 @@ fn cycle(state: &mut State, ui: &Ui, model: &mut Model) {
     ui.ctx().request_repaint_after(Duration::from_millis(33));
 }
 
-fn arc(centre: egui::Pos2, radius: f32, progress: f32, stroke: Stroke) -> egui::Shape {
-    let steps = (64.0 * progress.clamp(0.0, 1.0)).ceil().max(1.0);
-    let point = |i: f32| {
-        let angle = std::f32::consts::TAU * progress.clamp(0.0, 1.0) * i / steps;
-        centre + vec2(angle.sin(), -angle.cos()) * radius
-    };
-    egui::Shape::line((0..=steps as usize).map(|i| point(i as f32)).collect(), stroke)
-}
-
-fn tiles(state: &mut State, ui: &mut Ui, model: &mut Model, origin: egui::Pos2, scale: f32, has_peek: bool, commands: &mut Vec<Cmd>) {
-    let slots = state.carousel.slots.clone();
-    let Some(last) = slots.len().checked_sub(1) else { return };
-    let full = tile_rect(last as f32, scale);
-    let right = origin.x + if has_peek { full.left() + PEEK * scale } else { full.right() };
-    // Slightly larger than the tiles, for the focus border and pop-in.
-    let clip = Rect::from_min_max(pos2(origin.x, origin.y - CENTRE.y * scale - 2.0), pos2(right, origin.y + 2.0));
-    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(clip));
-    ui.set_clip_rect(clip.intersect(ui.clip_rect()));
-
-    // The centre tile goes last, on top of its neighbours while they slide.
+fn tiles(state: &mut State, ui: &mut Ui, model: &mut Model, origin: Pos2, scale: f32, carousel: &Carousel, commands: &mut Vec<Cmd>) {
+    let slots = &carousel.slots;
+    let radius = RADIUS * scale;
+    let mut hovered = false;
+    // The selected tile goes last, on top of its neighbours while they slide.
     for &id in slots.iter().rev() {
         let Some(moving) = state.carousel.tiles.get(&id).copied() else { continue };
         let offset = moving.offset();
         let age = moving.appeared.elapsed().as_secs_f32() / POP_IN;
         let place = tile_rect(offset, scale).translate(origin.to_vec2());
-        let rect = Rect::from_center_size(place.center(), place.size() * (0.7 + 0.3 * ease_out_cubic(age)));
-
         let response = ui.interact(place, Id::new(("home tile", id)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        hovered |= response.hovered();
+        let pressed = ui.ctx().animate_bool_with_time(response.id.with("press"), response.is_pointer_button_down_on(), 0.1);
+        let rect = Rect::from_center_size(place.center(), place.size() * (0.85 + 0.15 * ease_out_cubic(age)) * (1.0 - 0.03 * pressed));
+
         let art = state.artwork(model, id);
         let Some(tile) = model.library.get(id) else { continue };
-        let painter = ui.painter().clone();
-        let mut painter = painter;
+        let mut painter = ui.painter().clone();
         painter.multiply_opacity(age.clamp(0.0, 1.0));
 
-        painter.rect_filled(rect, 12.0, theme::RAISED);
-        let inner = rect.shrink(3.0);
-        let font = fonts::semibold((18.0 + (14.0 - 18.0) * offset.min(1.0)) * scale);
-        let title = elided(&painter, &tile.game.title, font, theme::TEXT, inner.width() - 12.0, 2);
-        let art_rect = Rect::from_min_max(inner.min, pos2(inner.right(), inner.bottom() - title.size().y - 18.0));
-        tile_art(&painter, art, art_rect, 9.0, 40.0 * scale, launch_zoom(&ui, id, tile.launching.is_some()));
-        painter.galley(pos2(rect.center().x - title.size().x / 2.0, art_rect.bottom() + 6.0), title, theme::TEXT);
-        if tile.launching.is_some() {
-            launching_cover(&painter, inner, 12.0, 13.0 * scale);
+        let selected = 1.0 - offset.clamp(0.0, 1.0);
+        accent_ring(&painter, rect, radius, model.theme.accent, selected);
+        tile_art(&painter, art, &tile.game.title, rect, radius, 18.0 * scale.max(0.7), launch_zoom(ui, id, tile.launching.is_some()));
+        if response.hovered() && selected < 0.5 {
+            painter.rect_filled(rect, radius, Color32::from_white_alpha(14));
         }
-        let border = lerp_color(model.theme.accent, Color32::TRANSPARENT, offset);
-        painter.rect_stroke(rect, 12.0, Stroke::new(3.0_f32, border), StrokeKind::Inside);
+        if tile.launching.is_some() {
+            launching_cover(&painter, rect, radius, 18.0 * scale.max(0.7));
+        } else if selected == 1.0 && auto_cycles(model) && !state.carousel.hovered && model.running_title.is_none() {
+            // Fills up until the next game's turn.
+            let line = Rect::from_min_max(pos2(rect.left() + radius, rect.bottom() - 12.0 * scale), pos2(rect.right() - radius, rect.bottom() - 8.0 * scale));
+            let progress = (state.cycle_started.elapsed().as_secs_f32() / CYCLE.as_secs_f32()).min(1.0);
+            painter.rect_filled(line, 2.0, Color32::from_black_alpha(0x70));
+            painter.rect_filled(Rect::from_min_size(line.min, vec2(line.width() * progress, line.height())), 2.0, Color32::WHITE);
+        }
 
-        if response.double_clicked() && state.carousel.clicked == Some(id) {
-            commands.push(Cmd::LaunchSelected);
+        // One click brings a game to the front, another starts it.
+        if response.double_clicked() {
+            if state.carousel.clicked == model.library.selected {
+                commands.push(Cmd::LaunchSelected);
+            }
         } else if response.clicked() {
             state.carousel.clicked = Some(id);
+            if model.library.selected == Some(id) {
+                commands.push(Cmd::LaunchSelected);
+            }
             state.select(model, id);
             state.reset_cycle();
         }
     }
-    if has_peek {
-        let shade = Rect::from_min_max(pos2(right - 65.0 * scale, origin.y - SIDE.y * scale), pos2(right, origin.y));
-        ui.painter().add(horizontal_gradient(shade, Color32::TRANSPARENT, PEEK_SHADE.gamma_multiply(0.9)));
+    if !carousel.stack.is_empty() {
+        let place = tile_rect(slots.len() as f32, scale).translate(origin.to_vec2());
+        stack(state, ui, model, place, radius, carousel);
+    }
+    state.carousel.hovered = hovered;
+}
+
+/// The games that didn't fit in the row, as a folder that leads to the Library.
+fn stack(state: &mut State, ui: &mut Ui, model: &mut Model, rect: Rect, radius: f32, carousel: &Carousel) {
+    let response = ui.interact(rect, Id::new("home stack"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    let painter = ui.painter().clone();
+    painter.rect_filled(rect, radius, theme::GLASS);
+    painter.rect_filled(rect, radius, if response.hovered() { theme::PILL } else { theme::HAIRLINE });
+    let padding = rect.width() * 0.08;
+    let cell = (rect.width() - 3.0 * padding) / 2.0;
+    let inner = (radius - padding).max(6.0 * rect.width() / SMALL);
+    // The last place counts the rest, unless there is no rest.
+    let more = carousel.stacked - carousel.stack.len();
+    for (i, &id) in carousel.stack.iter().enumerate() {
+        let corner = rect.min + vec2(padding + (i % 2) as f32 * (cell + padding), padding + (i / 2) as f32 * (cell + padding));
+        let place = Rect::from_min_size(corner, Vec2::splat(cell));
+        let art = state.artwork(model, id);
+        tile_art(&painter, art, "", place, inner, 10.0, 1.0);
+        if more > 0 && i + 1 == carousel.stack.len() {
+            painter.rect_filled(place, inner, Color32::from_black_alpha(0xB4));
+            painter.text(place.center(), Align2::CENTER_CENTER, format!("+{}", more + 1), fonts::semibold(cell * 0.28), theme::TEXT);
+        }
+    }
+    if response.on_hover_text("See all games").clicked() {
+        state.set_screen(model, Screen::Library);
     }
 }
 
@@ -215,88 +251,92 @@ pub fn launch_zoom(ui: &Ui, id: i64, launching: bool) -> f32 {
     1.0 + 0.18 * ease_out_cubic(t)
 }
 
-/// A tile's picture, or a gamepad while there is none.
-pub fn tile_art(painter: &egui::Painter, art: Option<(egui::TextureId, Vec2)>, rect: Rect, radius: f32, glyph: f32, zoom: f32) {
+/// A tile's picture, or the game's name while there is none.
+pub fn tile_art(painter: &egui::Painter, art: Option<(egui::TextureId, Vec2)>, title: &str, rect: Rect, radius: f32, size: f32, zoom: f32) {
     match art {
-        Some((texture, size)) => picture(painter, texture, size, rect, radius, true, zoom, Color32::WHITE),
+        Some((texture, dimensions)) => picture(painter, texture, dimensions, rect, radius, true, zoom, Color32::WHITE),
         None => {
             painter.rect_filled(rect, radius, theme::HOVER);
-            painter.text(rect.center(), Align2::CENTER_CENTER, "🎮", fonts::regular(glyph), theme::TEXT.gamma_multiply(0.4));
+            let title = elided(painter, title, fonts::semibold(size), theme::TEXT_SECONDARY, rect.width() - 2.0 * size, 3);
+            let glyph = rect.width() * 0.2;
+            let height = glyph + if title.is_empty() { 0.0 } else { size * 0.8 + title.size().y };
+            let top = rect.center().y - height / 2.0;
+            painter.text(pos2(rect.center().x, top), Align2::CENTER_TOP, "\u{E7FC}", fonts::icon(glyph), theme::TEXT_MUTED);
+            let at = pos2(rect.center().x - title.size().x / 2.0, top + glyph + size * 0.8);
+            painter.galley(at, title, theme::TEXT_SECONDARY);
         }
     }
+    painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, theme::HAIRLINE), StrokeKind::Inside);
 }
 
 pub fn launching_cover(painter: &egui::Painter, rect: Rect, radius: f32, size: f32) {
     painter.rect_filled(rect, radius, Color32::from_black_alpha(0xB0));
-    painter.text(rect.center(), Align2::CENTER_CENTER, "Launching...", fonts::semibold(size), theme::TEXT);
+    painter.text(rect.center(), Align2::CENTER_CENTER, "Starting…", fonts::semibold(size), theme::TEXT);
 }
 
-fn music(state: &mut State, ui: &mut Ui, area: Rect, model: &mut Model) {
+/// What the PC is playing, or the music apps while it is quiet. Sits at the bottom of `side`.
+fn music(state: &mut State, ui: &mut Ui, side: Rect, k: f32, model: &mut Model) {
     match model.now_playing.clone() {
         Some(playing) => {
             let icon = state.playing_icon(ui.ctx(), model);
             let painter = ui.painter().clone();
-            let title = elided(&painter, &playing.title, fonts::semibold(13.0), theme::TEXT, 200.0, 2);
-            let text_height = title.size().y + 15.0;
-            let height = 24.0 + text_height.max(36.0) + 10.0 + 40.0;
-            let rect = Rect::from_min_max(area.max - vec2(280.0, height), area.max);
-            card(&painter, rect, 10.0);
-            let icon_rect = Rect::from_min_size(rect.min + vec2(16.0, 14.0), Vec2::splat(32.0));
-            app_icon(&painter, icon, icon_rect, 18.0);
-            let text = pos2(rect.left() + 60.0, rect.top() + 12.0 + (36.0 - text_height).max(0.0) / 2.0);
-            let below = text + vec2(0.0, title.size().y);
-            painter.galley(text, title, theme::TEXT);
-            text_elided(&painter, below, Align2::LEFT_TOP, &playing.artist, fonts::regular(11.0), theme::TEXT_SECONDARY, 200.0);
+            let rect = Rect::from_min_max(pos2(side.left(), side.bottom() - 136.0 * k), side.max);
+            painter.rect(rect, 18.0 * k, theme::GLASS, Stroke::new(1.0_f32, theme::HAIRLINE), StrokeKind::Inside);
+            let icon_rect = Rect::from_min_size(rect.min + Vec2::splat(18.0 * k), Vec2::splat(44.0 * k));
+            painter.rect_filled(icon_rect, 10.0 * k, theme::PILL);
+            app_icon(&painter, icon, icon_rect.shrink(7.0 * k), 20.0 * k);
+            let text = icon_rect.right_center() + vec2(14.0 * k, 0.0);
+            let width = rect.right() - 18.0 * k - text.x;
+            text_elided(&painter, text - vec2(0.0, 11.0 * k), Align2::LEFT_CENTER, &playing.title, fonts::semibold(17.0 * k), theme::TEXT, width);
+            text_elided(&painter, text + vec2(0.0, 12.0 * k), Align2::LEFT_CENTER, &playing.artist, fonts::regular(14.0 * k), theme::TEXT_SOFT, width);
 
-            let middle = pos2(rect.center().x, rect.bottom() - 12.0 - 20.0);
+            let middle = pos2(rect.center().x, rect.bottom() - 14.0 * k - 20.0 * k);
             let play = if playing.playing { Icon::Pause } else { Icon::Play };
-            for (id, dx, icon, command) in [
-                ("previous", -46.0, Icon::Previous, MediaCommand::Previous),
-                ("next", 46.0, Icon::Next, MediaCommand::Next),
+            for (id, dx, icon, command, hint) in [
+                ("previous", -58.0, Icon::Previous, MediaCommand::Previous, "Previous track"),
+                ("play pause", 0.0, play, MediaCommand::TogglePlayPause, if playing.playing { "Pause" } else { "Play" }),
+                ("next", 58.0, Icon::Next, MediaCommand::Next, "Next track"),
             ] {
-                let button = Rect::from_center_size(middle + vec2(dx, 0.0), Vec2::splat(36.0));
+                let button = Rect::from_center_size(middle + vec2(dx * k, 0.0), Vec2::splat(40.0 * k));
                 let response = ui.interact(button, ui.id().with(id), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-                if response.hovered() {
-                    painter.circle_filled(button.center(), 18.0, theme::HOVER);
+                let main = dx == 0.0;
+                if main || response.hovered() {
+                    let fill = if main && !response.hovered() { theme::PILL } else { Color32::from_white_alpha(0x4A) };
+                    painter.circle_filled(button.center(), 20.0 * k, fill);
                 }
-                state.icons.paint(&painter, icon, Rect::from_center_size(button.center(), Vec2::splat(13.0)), theme::TEXT);
-                if response.clicked() {
+                // A triangle looks off-centre unless it is nudged right.
+                let nudge = if icon == Icon::Play { 1.5 * k } else { 0.0 };
+                state.icons.paint(&painter, icon, Rect::from_center_size(button.center() + vec2(nudge, 0.0), Vec2::splat(14.0 * k)), theme::TEXT);
+                if response.on_hover_text(hint).clicked() {
                     model.media.send(command);
                 }
             }
-            if circle_button(ui, &mut state.icons, &model.theme, "play pause", middle, 40.0, play, 1.0).clicked() {
-                model.media.send(MediaCommand::TogglePlayPause);
-            }
         }
         None => {
-            const BUTTON: f32 = 52.0;
-            const GAP: f32 = 8.0;
+            let (button, gap) = (56.0 * k, 10.0 * k);
             let painter = ui.painter().clone();
             let apps = model.settings.music_apps.clone();
             state.selected_music = state.selected_music.min(apps.len().saturating_sub(1));
-            let width = (apps.len() + 1) as f32 * (BUTTON + GAP) - GAP;
-            let hint_height = if apps.is_empty() { 0.0 } else { 22.0 };
-            let left = area.right() - width;
-            let top = area.bottom() - hint_height - BUTTON;
+            let left = side.right() - (apps.len() + 1) as f32 * (button + gap) + gap;
             let mut launch = None;
             for i in 0..=apps.len() {
-                let rect = Rect::from_min_size(pos2(left + i as f32 * (BUTTON + GAP), top), Vec2::splat(BUTTON));
+                let rect = Rect::from_min_size(pos2(left + i as f32 * (button + gap), side.bottom() - button), Vec2::splat(button));
                 let response = ui.interact(rect, ui.id().with(("music app", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-                let fill = if response.hovered() { theme::HOVER } else { theme::RAISED };
-                let marked = i < apps.len() && i == state.selected_music;
-                let border = if marked { model.theme.accent } else { theme::BORDER };
-                let width = if marked && state.music_focused { 3.0_f32 } else { 1.0 };
-                painter.rect(rect, 10.0, fill, Stroke::new(width, border), StrokeKind::Inside);
+                painter.rect_filled(rect, 14.0 * k, theme::GLASS);
+                painter.rect_filled(rect, 14.0 * k, if response.hovered() { theme::PILL } else { theme::HAIRLINE });
                 match apps.get(i) {
                     Some(app) => {
+                        if i == state.selected_music && state.music_focused {
+                            accent_ring(&painter, rect, 14.0 * k, model.theme.accent, 1.0);
+                        }
                         let icon = state.app_icon(ui.ctx(), &app.executable_path);
-                        app_icon(&painter, icon, Rect::from_center_size(rect.center(), Vec2::splat(34.0)), 16.0);
+                        app_icon(&painter, icon, Rect::from_center_size(rect.center(), Vec2::splat(32.0 * k)), 18.0 * k);
                         if response.on_hover_text(&app.name).clicked() {
                             launch = Some(i);
                         }
                     }
                     None => {
-                        painter.text(rect.center(), Align2::CENTER_CENTER, "+", fonts::bold(20.0), theme::TEXT);
+                        painter.text(rect.center(), Align2::CENTER_CENTER, if apps.is_empty() { "\u{E8D6}" } else { "\u{E710}" }, fonts::icon(18.0 * k), theme::TEXT);
                         if response.on_hover_text("Add a music app").clicked() {
                             model.add_music_app_with_dialog();
                         }
@@ -306,10 +346,6 @@ fn music(state: &mut State, ui: &mut Ui, area: Rect, model: &mut Model) {
             if let Some(index) = launch {
                 state.selected_music = index;
                 model.launch_music_app(index);
-            }
-            if !apps.is_empty() {
-                let hint = format!("▲▼ Select   {} Launch", model.label(Action::Confirm));
-                painter.text(pos2(left + width / 2.0, area.bottom()), Align2::CENTER_BOTTOM, hint, fonts::regular(10.0), theme::TEXT_SECONDARY);
             }
         }
     }
@@ -321,7 +357,7 @@ fn app_icon(painter: &egui::Painter, icon: Option<egui::TextureId>, rect: Rect, 
             painter.image(icon, rect, super::widgets::UNIT, Color32::WHITE);
         }
         None => {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "🎵", fonts::regular(glyph), theme::TEXT_SECONDARY);
+            painter.text(rect.center(), Align2::CENTER_CENTER, "\u{E8D6}", fonts::icon(glyph), theme::TEXT);
         }
     }
 }
@@ -332,13 +368,20 @@ mod tests {
 
     #[test]
     fn tiles_line_up_without_overlapping() {
-        let hero = tile_rect(0.0, 1.0);
-        assert_eq!((hero.left(), hero.right(), hero.bottom()), (0.0, 260.0, 0.0));
+        let big = tile_rect(0.0, 1.0);
+        assert_eq!((big.left(), big.width(), big.height(), big.bottom()), (0.0, BIG, BIG, 0.0));
         for i in 0..8 {
             let gap = tile_rect(i as f32 + 1.0, 1.0).left() - tile_rect(i as f32, 1.0).right();
-            assert!((gap - 20.0).abs() < 0.01, "{gap}");
+            assert!((gap - GAP).abs() < 0.01, "{gap}");
         }
-        assert_eq!(tile_rect(2.0, 0.5).size(), SIDE * 0.5);
+        assert_eq!(tile_rect(2.0, 0.5).size(), Vec2::splat(SMALL * 0.5));
+    }
+
+    #[test]
+    fn the_row_fits_between_the_margins() {
+        let layout = Layout::new(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0)));
+        let stack = tile_rect(crate::model::CAROUSEL_SIDE as f32 + 1.0, layout.scale);
+        assert!((stack.right() - layout.columns(0.0, 1.0).width()).abs() < 1.0);
     }
 
     #[test]

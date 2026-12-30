@@ -15,6 +15,8 @@ pub struct Kit<'a> {
     pub nav: &'a mut Nav,
     pub icons: &'a mut Icons,
     pub theme: Theme,
+    /// Font size of buttons, lists and text boxes.
+    pub text: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,17 +52,18 @@ impl Kit<'_> {
             ButtonStyle::Primary => theme::ON_ACCENT,
             _ => theme::TEXT,
         };
-        let galley = ui.painter().layout_no_wrap(text.into(), fonts::semibold(13.0), color);
-        let size = vec2(width.unwrap_or(galley.size().x + 32.0), galley.size().y + 18.0);
+        let galley = ui.painter().layout_no_wrap(text.into(), fonts::semibold(self.text), color);
+        let size = vec2(width.unwrap_or(galley.size().x + 32.0), (galley.size().y + 18.0).max(self.text * 2.7).round());
         let id = ui.id().with(("button", text));
+        let radius = size.y / 2.0;
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         if !enabled {
             let painter = ui.painter();
-            painter.rect_filled(rect, 8.0, theme::HOVER);
-            painter.text(rect.center(), Align2::CENTER_CENTER, text, fonts::semibold(13.0), theme::TEXT_MUTED);
+            painter.rect_filled(rect, radius, theme::HOVER);
+            painter.text(rect.center(), Align2::CENTER_CENTER, text, fonts::semibold(self.text), theme::TEXT_MUTED);
             return false;
         }
-        let (response, clicked) = self.interact(ui, id, rect, 8.0);
+        let (response, clicked) = self.interact(ui, id, rect, radius);
         match style {
             ButtonStyle::Primary => {
                 let (from, to) = if response.is_pointer_button_down_on() {
@@ -70,15 +73,15 @@ impl Kit<'_> {
                 } else {
                     (self.theme.accent, self.theme.deep)
                 };
-                ui.painter().add(gradient_rect(rect, 8.0, from, to));
+                ui.painter().add(gradient_rect(rect, radius, from, to));
             }
             ButtonStyle::Secondary => {
                 let fill = if response.hovered() { theme::BORDER } else { theme::HOVER };
-                ui.painter().rect_filled(rect, 8.0, fill);
+                ui.painter().rect_filled(rect, radius, fill);
             }
             ButtonStyle::Solid(color) => {
                 let fill = if response.hovered() { theme::mix(color, Color32::WHITE, 0.15) } else { color };
-                ui.painter().rect_filled(rect, 8.0, fill);
+                ui.painter().rect_filled(rect, radius, fill);
             }
         }
         ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
@@ -109,15 +112,15 @@ impl Kit<'_> {
     fn switch(&self, ui: &Ui, id: Id, track: Rect, on: bool, hovered: bool) {
         let accent = self.theme.accent;
         let t = ui.ctx().animate_bool_with_time(id.with("knob"), on, 0.12);
-        let fill = if on { theme::mix(theme::SURFACE, accent, 0.15) } else { theme::SURFACE };
-        let border = if on || hovered { accent } else { theme::BORDER };
+        let fill = if on { theme::mix(theme::SURFACE, accent, 0.25) } else { theme::HOVER };
+        let border = if on || hovered { accent } else { theme::TEXT_MUTED };
         let painter = ui.painter();
         painter.rect(track, 11.0, fill, Stroke::new(1.5_f32, border), StrokeKind::Inside);
         let knob = pos2(track.left() + 11.0 + 22.0 * t, track.center().y);
         if on {
             glow(painter, knob, 8.0, accent);
         }
-        painter.circle_filled(knob, 8.0, if on { accent } else { theme::TEXT_MUTED });
+        painter.circle_filled(knob, 8.0, if on { accent } else { theme::TEXT_SECONDARY });
     }
 
     /// A drop-down list. It opens in place, pushing the rest down, so the D-pad can walk through it.
@@ -133,7 +136,7 @@ impl Kit<'_> {
         let painter = ui.painter();
         painter.rect(rect, 8.0, theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
         let label = selected.and_then(|i| options.get(i)).map_or("", String::as_str);
-        text_elided(painter, rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, label, fonts::regular(13.0), theme::TEXT, width - 40.0);
+        text_elided(painter, rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, label, fonts::regular(self.text), theme::TEXT, width - 40.0);
         let arrow = Rect::from_center_size(rect.right_center() - vec2(16.0, 0.0), vec2(8.0, 5.0));
         self.icons.paint(painter, Icon::DropDown, arrow, theme::TEXT_SECONDARY);
 
@@ -149,7 +152,7 @@ impl Kit<'_> {
                 if response.hovered() || selected == Some(i) {
                     ui.painter().rect_filled(row, 5.0, theme::HOVER);
                 }
-                text_elided(ui.painter(), row.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, option, fonts::regular(13.0), theme::TEXT, row.width() - 20.0);
+                text_elided(ui.painter(), row.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, option, fonts::regular(self.text), theme::TEXT, row.width() - 20.0);
                 if clicked {
                     picked = Some(i);
                     open = false;
@@ -198,7 +201,7 @@ impl Kit<'_> {
         let edit = egui::TextEdit::singleline(text)
             .id(id)
             .frame(false)
-            .font(fonts::regular(13.0))
+            .font(fonts::regular(self.text))
             .text_color(theme::TEXT)
             .vertical_align(egui::Align::Center)
             .margin(egui::Margin::symmetric(12, 0));
@@ -223,6 +226,17 @@ pub fn focus_ring(painter: &Painter, rect: Rect, radius: f32, accent: Color32) {
     painter.rect_stroke(rect.expand(3.0), radius + 3.0, Stroke::new(2.0_f32, accent), StrokeKind::Middle);
 }
 
+/// The accent-coloured frame and glow around the selected game, `amount` of the way in. Leaves a gap to
+/// the picture, so it shows on artwork of any colour.
+pub fn accent_ring(painter: &Painter, rect: Rect, radius: f32, accent: Color32, amount: f32) {
+    if amount <= 0.0 {
+        return;
+    }
+    let ring = rect.expand(5.0);
+    painter.add(Shadow { offset: [0, 0], blur: 28, spread: 2, color: accent.gamma_multiply(0.45 * amount) }.as_shape(ring, CornerRadius::from(radius + 5.0)));
+    painter.rect_stroke(ring, radius + 5.0, Stroke::new(3.0_f32, accent.gamma_multiply(amount)), StrokeKind::Inside);
+}
+
 fn glow(painter: &Painter, centre: Pos2, radius: f32, color: Color32) {
     let rect = Rect::from_center_size(centre, Vec2::splat(radius * 2.0));
     painter.add(Shadow { offset: [0, 0], blur: 10, spread: 1, color: color.gamma_multiply(0.6) }.as_shape(rect, radius as u8));
@@ -235,25 +249,6 @@ pub fn drop_shadow(painter: &Painter, rect: Rect, radius: u8) {
 
 pub fn card(painter: &Painter, rect: Rect, radius: f32) {
     painter.rect(rect, radius, theme::RAISED, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-}
-
-/// A round button without focus handling, for the main screens. Returns the response for tooltips.
-pub fn circle_button(ui: &Ui, icons: &mut Icons, theme: &Theme, id: &str, centre: Pos2, diameter: f32, icon: Icon, tint_alpha: f32) -> Response {
-    let rect = Rect::from_center_size(centre, Vec2::splat(diameter));
-    let response = ui.interact(rect, ui.id().with(id), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-    let fill = if response.is_pointer_button_down_on() {
-        theme.accent_pressed
-    } else if response.hovered() {
-        theme.accent_hover
-    } else {
-        theme.accent
-    };
-    ui.painter().circle_filled(centre, diameter / 2.0, fill.gamma_multiply(tint_alpha));
-    // A triangle looks off-centre unless it is nudged right.
-    let nudge = if icon == Icon::Play { 1.5 } else { 0.0 };
-    let glyph = Rect::from_center_size(centre + vec2(nudge, 0.0), vec2(13.0, 14.0));
-    icons.paint(ui.painter(), icon, glyph, theme::ON_ACCENT.gamma_multiply(tint_alpha));
-    response
 }
 
 /// A flat square button showing one Segoe MDL2 glyph.

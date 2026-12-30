@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
 };
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
     NOTIFYICONDATAW, NOTIFY_ICON_MESSAGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -24,7 +24,6 @@ pub enum TrayEvent {
 }
 
 const WM_TRAY: u32 = WM_APP + 1;
-const WM_BALLOON: u32 = WM_APP + 2;
 const WM_QUIT_TRAY: u32 = WM_APP + 3;
 const HOTKEY_ID: i32 = 1;
 const ICON_ID: u32 = 1;
@@ -50,15 +49,6 @@ impl Tray {
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new().name("tray".into()).spawn(move || run(tx)).ok();
         Self { hwnd: rx.recv().unwrap_or(0), thread }
-    }
-
-    pub fn balloon(&self, title: &str, text: &str) {
-        let message = Box::into_raw(Box::new((title.to_owned(), text.to_owned())));
-        unsafe {
-            if PostMessageW(Some(self.window()), WM_BALLOON, WPARAM(0), LPARAM(message as isize)).is_err() {
-                drop(Box::from_raw(message));
-            }
-        }
     }
 
     fn window(&self) -> HWND {
@@ -94,7 +84,7 @@ fn run(ready: mpsc::Sender<isize>) {
             let _ = ready.send(0);
             return;
         };
-        notify(hwnd, NIM_ADD, None);
+        notify(hwnd, NIM_ADD);
         // Fails if another app owns the combination. The tray and the controller button still work.
         let _ = RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, b'O' as u32);
         let _ = ready.send(hwnd.0 as isize);
@@ -105,12 +95,12 @@ fn run(ready: mpsc::Sender<isize>) {
             DispatchMessageW(&message);
         }
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
-        notify(hwnd, NIM_DELETE, None);
+        notify(hwnd, NIM_DELETE);
         let _ = DestroyWindow(hwnd);
     }
 }
 
-unsafe fn notify(hwnd: HWND, action: NOTIFY_ICON_MESSAGE, balloon: Option<(&str, &str)>) {
+unsafe fn notify(hwnd: HWND, action: NOTIFY_ICON_MESSAGE) {
     let mut data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
@@ -121,12 +111,6 @@ unsafe fn notify(hwnd: HWND, action: NOTIFY_ICON_MESSAGE, balloon: Option<(&str,
         ..Default::default()
     };
     copy_text(&mut data.szTip, "Cartridge OS");
-    if let Some((title, text)) = balloon {
-        data.uFlags |= NIF_INFO;
-        data.dwInfoFlags = NIIF_ERROR;
-        copy_text(&mut data.szInfoTitle, title);
-        copy_text(&mut data.szInfo, text);
-    }
     let _ = Shell_NotifyIconW(action, &data);
 }
 
@@ -161,14 +145,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             WM_RBUTTONUP => show_menu(hwnd),
             _ => {}
         },
-        WM_BALLOON => {
-            let (title, text) = *Box::from_raw(lparam.0 as *mut (String, String));
-            notify(hwnd, NIM_MODIFY, Some((&title, &text)));
-        }
         WM_HOTKEY if wparam.0 as i32 == HOTKEY_ID => emit(TrayEvent::OverlayHotkey),
         WM_QUIT_TRAY => PostQuitMessage(0),
         // Explorer restarted and forgot every icon.
-        _ if STATE.get().is_some_and(|s| s.taskbar_created == message) => notify(hwnd, NIM_ADD, None),
+        _ if STATE.get().is_some_and(|s| s.taskbar_created == message) => notify(hwnd, NIM_ADD),
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     }
     LRESULT(0)

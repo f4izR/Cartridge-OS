@@ -7,7 +7,7 @@ pub fn label(kind: ControllerKind, action: Action) -> &'static str {
         ControllerKind::Xbox => ["A", "B", "Y", "Menu", "View", "X", "Xbox", "LB", "RB"],
         ControllerKind::PlayStation => ["✕", "○", "△", "Options", "Share", "□", "PS", "L1", "R1"],
         ControllerKind::Generic => ["1", "2", "4", "Menu", "Select", "3", "Guide", "LB", "RB"],
-        ControllerKind::Keyboard => ["Enter", "Esc", "Insert", "Menu", "Tab", "", "F4", "", ""],
+        ControllerKind::Keyboard => ["Enter", "Esc", "Insert", "Menu", "Tab", "", "F4", "Q", "E"],
     };
     match action {
         Confirm => confirm,

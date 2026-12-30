@@ -16,8 +16,6 @@ const SCRIM: Color32 = Color32::from_rgb(0x0E, 0x14, 0x20);
 struct Source {
     game: i64,
     path: Option<String>,
-    /// A wide picture is shown whole over a blurred copy of itself; box art fills the screen.
-    landscape: bool,
 }
 
 #[derive(Default)]
@@ -25,9 +23,7 @@ pub struct Background {
     wanted: Option<Source>,
     wanted_since: Option<Instant>,
     requested: bool,
-    landscape: bool,
-    sharp: Option<TextureHandle>,
-    blurred: Option<TextureHandle>,
+    picture: Option<TextureHandle>,
     player: Option<Player>,
     shown_at: Option<Instant>,
 }
@@ -38,9 +34,9 @@ impl Background {
         self.follow_selection(ui, model, now);
         if let Some(player) = &mut self.player {
             if let Some(frame) = player.poll(now) {
-                match &mut self.sharp {
+                match &mut self.picture {
                     Some(texture) => texture.set(frame, TextureOptions::LINEAR),
-                    None => self.sharp = Some(ui.ctx().load_texture("background", frame, TextureOptions::LINEAR)),
+                    None => self.picture = Some(ui.ctx().load_texture("background", frame, TextureOptions::LINEAR)),
                 }
             }
             match player.wait(now) {
@@ -55,26 +51,21 @@ impl Background {
         }
         let tint = Color32::WHITE.gamma_multiply(alpha);
         let painter = ui.painter();
-        for (texture, cover) in [(&self.blurred, true), (&self.sharp, !self.landscape)] {
-            if let Some(texture) = texture {
-                picture(painter, texture.id(), texture.size_vec2(), rect, 0.0, cover, 1.0, tint);
-            }
+        if let Some(texture) = &self.picture {
+            picture(painter, texture.id(), texture.size_vec2(), rect, 0.0, true, 1.0, tint);
         }
         // Darkens the bottom for the text and carousel, and the top for the header.
         let at = |t: f32| rect.top() + rect.height() * t;
         let band = |from, to| Rect::from_x_y_ranges(rect.x_range(), at(from)..=at(to));
-        painter.add(vertical_gradient(band(0.25, 1.0), Color32::TRANSPARENT, SCRIM.gamma_multiply(0.94)));
-        painter.add(vertical_gradient(band(0.0, 0.18), SCRIM.gamma_multiply(0.69), Color32::TRANSPARENT));
+        painter.add(vertical_gradient(band(0.3, 0.72), Color32::TRANSPARENT, SCRIM.gamma_multiply(0.62)));
+        painter.add(vertical_gradient(band(0.72, 1.0), SCRIM.gamma_multiply(0.62), SCRIM.gamma_multiply(0.92)));
+        painter.add(vertical_gradient(band(0.0, 0.2), SCRIM.gamma_multiply(0.6), Color32::TRANSPARENT));
     }
 
     fn follow_selection(&mut self, ui: &Ui, model: &mut Model, now: Instant) {
-        let source = model.library.selected().map(|tile| {
-            let landscape = tile.landscape();
-            Source {
-                game: tile.game.id,
-                path: landscape.map(str::to_owned).or_else(|| tile.game.artwork_path.clone()),
-                landscape: landscape.is_some(),
-            }
+        let source = model.library.selected().map(|tile| Source {
+            game: tile.game.id,
+            path: tile.landscape().map(str::to_owned).or_else(|| tile.game.artwork_path.clone()),
         });
         if source != self.wanted {
             self.wanted = source;
@@ -99,18 +90,14 @@ impl Background {
         };
         let ui = model.ui.clone();
         model.decoding.run(move || {
-            let sharp = artwork_cache::load(path.as_ref(), artwork_cache::FULLSCREEN_WIDTH);
-            let blurred = source.landscape.then(|| artwork_cache::load_blurred(path.as_ref())).flatten();
+            let image = artwork_cache::load(path.as_ref(), artwork_cache::FULLSCREEN_WIDTH);
             ui.post(move |app| {
                 let Some((ctx, state)) = app.launcher_ui() else { return };
                 let background = &mut state.background;
                 if background.wanted.as_ref() != Some(&source) {
                     return; // the selection moved on
                 }
-                let mut texture = |image| ctx.load_texture("background", image, TextureOptions::LINEAR);
-                background.sharp = sharp.map(&mut texture);
-                background.blurred = blurred.map(&mut texture);
-                background.landscape = source.landscape;
+                background.picture = image.map(|image| ctx.load_texture("background", image, TextureOptions::LINEAR));
                 background.player = Some(path).filter(|p| may_be_animated(p.as_ref())).map(|p| Player::open(p.into()));
                 background.shown_at = Some(Instant::now());
             });
@@ -118,8 +105,7 @@ impl Background {
     }
 
     fn clear(&mut self) {
-        self.sharp = None;
-        self.blurred = None;
+        self.picture = None;
         self.player = None;
     }
 }

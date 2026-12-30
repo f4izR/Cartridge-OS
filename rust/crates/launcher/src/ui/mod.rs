@@ -11,7 +11,6 @@ pub mod logo;
 pub mod modals;
 pub mod nav;
 pub mod overlay;
-pub mod particles;
 pub mod recent;
 pub mod saver;
 pub mod settings;
@@ -34,7 +33,11 @@ use widgets::Kit;
 
 /// Everything on the main screens is designed for this width and shrinks on smaller windows.
 const REFERENCE_WIDTH: f32 = 1920.0;
+/// Below this height the main screens shrink too.
+const REFERENCE_HEIGHT: f32 = 860.0;
 const MIN_SCALE: f32 = 0.55;
+/// Text stays readable where the pictures get smaller than this.
+const MIN_TEXT_SCALE: f32 = 0.78;
 /// Holding a direction must not outrun the carousel's slide animation.
 const CAROUSEL_THROTTLE: Duration = Duration::from_millis(220);
 
@@ -49,13 +52,56 @@ pub enum Screen {
     Home,
     Recent,
     Library,
+    Settings,
 }
 
 impl Screen {
-    pub const ALL: [Self; 3] = [Self::Home, Self::Recent, Self::Library];
+    pub const ALL: [Self; 4] = [Self::Home, Self::Recent, Self::Library, Self::Settings];
 
     fn step(self, by: isize) -> Self {
-        Self::ALL[(self as isize + by).rem_euclid(3) as usize]
+        Self::ALL[(self as isize + by).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
+/// The measurements every page shares, so their edges line up.
+#[derive(Debug, Clone, Copy)]
+pub struct Layout {
+    pub screen: Rect,
+    /// For pictures.
+    pub scale: f32,
+    /// For text over artwork.
+    pub text: f32,
+    /// Empty space left and right of everything.
+    pub margin: f32,
+}
+
+impl Layout {
+    fn new(screen: Rect) -> Self {
+        let scale = (screen.width() / REFERENCE_WIDTH).min(screen.height() / REFERENCE_HEIGHT).clamp(MIN_SCALE, 1.0);
+        Self { screen, scale, text: scale.max(MIN_TEXT_SCALE), margin: 76.0 * scale }
+    }
+
+    fn header_row(&self) -> Rect {
+        let y = self.screen.top() + 58.0 * self.text;
+        self.columns(y - 22.0 * self.text, y + 22.0 * self.text)
+    }
+
+    /// The middle of the line a page's title sits on.
+    fn heading_y(&self) -> f32 {
+        self.screen.top() + 136.0 * self.text
+    }
+
+    /// The part of a page under its title.
+    fn body(&self) -> Rect {
+        self.columns(self.heading_y() + 40.0 * self.text, self.screen.bottom() - 96.0 * self.text)
+    }
+
+    fn hints_y(&self) -> f32 {
+        self.screen.bottom() - 54.0 * self.text
+    }
+
+    fn columns(&self, top: f32, bottom: f32) -> Rect {
+        Rect::from_x_y_ranges(self.screen.left() + self.margin..=self.screen.right() - self.margin, top..=bottom)
     }
 }
 
@@ -79,7 +125,8 @@ struct Artwork {
 
 pub struct State {
     pub screen: Screen,
-    pub settings_open: bool,
+    /// Where Settings was opened from, for going back.
+    before_settings: Screen,
     pub settings_tab: usize,
     pub search_open: bool,
     /// The search box should grab the keyboard on the next frame.
@@ -99,6 +146,7 @@ pub struct State {
     /// Confirm starts the highlighted music app instead of the game.
     music_focused: bool,
     library_columns: usize,
+    recent_columns: usize,
     scroll_to_selection: bool,
     /// Where the selected library tile was last drawn, for its options menu.
     selected_rect: Option<Rect>,
@@ -108,7 +156,7 @@ impl State {
     pub fn new() -> Self {
         Self {
             screen: Screen::Home,
-            settings_open: false,
+            before_settings: Screen::Home,
             settings_tab: 0,
             search_open: false,
             focus_search: false,
@@ -126,6 +174,7 @@ impl State {
             selected_music: 0,
             music_focused: false,
             library_columns: 1,
+            recent_columns: 4,
             scroll_to_selection: true,
             selected_rect: None,
         }
@@ -147,6 +196,9 @@ impl State {
         if self.screen == screen {
             return;
         }
+        if screen == Screen::Settings {
+            self.before_settings = self.screen;
+        }
         self.screen = screen;
         self.scroll_to_selection = true;
         if screen != Screen::Library {
@@ -154,6 +206,11 @@ impl State {
         }
         self.reset_cycle();
         model.tab_sound();
+    }
+
+    /// Whether Back does anything here.
+    pub fn can_go_back(&self, model: &Model) -> bool {
+        self.screen == Screen::Settings || self.search_open || !model.library.search.is_empty()
     }
 
     fn set_search(&mut self, model: &mut Model, open: bool) {
@@ -171,7 +228,7 @@ impl State {
     fn layer(&self) -> u64 {
         match &self.modal {
             Some(modal) => LAYER_MODAL + modal.layer(),
-            None if self.settings_open => LAYER_SETTINGS,
+            None if self.screen == Screen::Settings => LAYER_SETTINGS,
             None if self.search_open => LAYER_SEARCH,
             None => LAYER_SCREEN,
         }
@@ -207,29 +264,41 @@ impl State {
             return commands;
         }
 
-        if self.settings_open || self.search_open {
-            match action {
-                Action::Confirm => self.nav.confirm(),
-                Action::Back if self.settings_open => self.settings_open = false,
-                Action::Back => self.set_search(model, false),
-                Action::ToggleSettings => self.settings_open = !self.settings_open,
-                Action::ToggleSearch if self.screen == Screen::Library => {
-                    self.set_search(model, !self.search_open);
-                }
-                _ => {
-                    if let Some(dir) = dir {
-                        move_focus(ctx, &mut self.nav, dir);
-                    }
-                }
-            }
-            return commands;
+        // Without a controller there are no on-screen keys to walk through: straight on to the games found.
+        if self.search_open && dir.is_some() && !model.controller_connected() {
+            stop_typing(ctx);
+            self.search_open = false;
         }
+        match action {
+            Action::PreviousTab => self.set_screen(model, self.screen.step(-1)),
+            Action::NextTab => self.set_screen(model, self.screen.step(1)),
+            Action::Power => self.modal = Some(Modal::Power),
+            Action::ToggleSettings if self.screen == Screen::Settings => self.set_screen(model, self.before_settings),
+            Action::ToggleSettings => self.set_screen(model, Screen::Settings),
+            Action::ToggleSearch if self.screen == Screen::Library => self.set_search(model, !self.search_open),
+            Action::Back if self.screen == Screen::Settings => {
+                stop_typing(ctx);
+                self.set_screen(model, self.before_settings);
+            }
+            Action::Back => self.set_search(model, false),
+            _ if self.screen == Screen::Settings || self.search_open => match dir {
+                Some(dir) => move_focus(ctx, &mut self.nav, dir),
+                None if action == Action::Confirm => self.nav.confirm(),
+                None => {}
+            },
+            _ => self.handle_on_screen(model, action, dir, &mut commands),
+        }
+        commands
+    }
 
+    /// Moving between games and starting them.
+    fn handle_on_screen(&mut self, model: &mut Model, action: Action, dir: Option<Dir>, commands: &mut Vec<Cmd>) {
         if let Some(dir) = dir {
             match self.screen {
                 Screen::Library => self.move_in_library(model, dir),
                 Screen::Recent => self.move_in_recent(model, dir),
                 Screen::Home => self.move_on_home(model, dir),
+                Screen::Settings => {}
             }
         }
         match action {
@@ -244,14 +313,8 @@ impl State {
                     self.modal = Some(Modal::GameMenu { id, at: None });
                 }
             }
-            Action::PreviousTab => self.set_screen(model, self.screen.step(-1)),
-            Action::NextTab => self.set_screen(model, self.screen.step(1)),
-            Action::ToggleSettings => self.settings_open = true,
-            Action::ToggleSearch if self.screen == Screen::Library => self.set_search(model, true),
-            Action::Power => self.modal = Some(Modal::Power),
             _ => {}
         }
-        commands
     }
 
     fn shows_music_row(&self, model: &Model) -> bool {
@@ -275,7 +338,7 @@ impl State {
     }
 
     fn move_in_recent(&mut self, model: &mut Model, dir: Dir) {
-        if let Some(id) = recent::step(&model.library.recent, model.library.selected, dir) {
+        if let Some(id) = recent::step(&model.library.recent, model.library.selected, self.recent_columns, dir) {
             self.select(model, id);
             self.scroll_to_selection = true;
         }
@@ -367,8 +430,7 @@ impl State {
 
     pub fn show(&mut self, ctx: &Context, model: &mut Model) -> Vec<Cmd> {
         let mut commands = Vec::new();
-        let screen_rect = ctx.content_rect();
-        let scale = (screen_rect.width() / REFERENCE_WIDTH).clamp(MIN_SCALE, 1.0);
+        let layout = Layout::new(ctx.content_rect());
         if ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_pressed()) {
             self.nav.mouse_used();
         }
@@ -381,37 +443,32 @@ impl State {
             };
             let alphas = Screen::ALL.map(fade);
             let alpha = alphas[self.screen as usize];
-            let content = Rect::from_min_max(screen_rect.min + egui::vec2(0.0, header::HEIGHT), screen_rect.max);
-            match self.screen {
-                Screen::Home => {
-                    self.background.show(ui, screen_rect, model);
-                    let mut ui = child(ui, content, alpha);
-                    home::show(self, &mut ui, model, scale, &mut commands);
-                }
-                Screen::Recent => {
-                    backdrop(ui, screen_rect);
-                    let mut ui = child(ui, content, alpha);
-                    recent::show(self, &mut ui, model, &mut commands);
-                }
-                Screen::Library => {
-                    backdrop(ui, screen_rect);
-                    let mut ui = child(ui, content, alpha);
-                    library::show(self, &mut ui, model, scale, &mut commands);
+            // The selected game's artwork stays behind every page; the ones full of things dim it.
+            self.background.show(ui, layout.screen, model);
+            let dim = ctx.animate_bool_with_time(egui::Id::new("dim"), self.screen != Screen::Home, 0.25);
+            ui.painter().rect_filled(layout.screen, 0.0, theme::BACKGROUND.gamma_multiply(0.9 * dim));
+            {
+                let mut ui = child(ui, layout.screen, alpha);
+                match self.screen {
+                    Screen::Home => home::show(self, &mut ui, model, layout, &mut commands),
+                    Screen::Recent => recent::show(self, &mut ui, model, layout, &mut commands),
+                    Screen::Library => library::show(self, &mut ui, model, layout, &mut commands),
+                    Screen::Settings => {
+                        self.nav.enter(LAYER_SETTINGS);
+                        settings::show(self, &mut ui, model, layout, &mut commands);
+                    }
                 }
             }
-            header::show(self, ui, screen_rect, model, &mut commands);
-            header::hints(self, ui, screen_rect, model);
+            header::show(self, ui, layout, model, &mut commands);
+            header::hints(self, ui, layout, model);
         });
-        if self.search_open && !self.settings_open {
-            header::search_keyboard(self, ctx, model);
+        if self.search_open && model.controller_connected() {
+            header::search_keyboard(self, ctx, layout, model);
         }
-
-        self.nav.enter(LAYER_SETTINGS);
-        settings::show(self, ctx, model, &mut commands);
 
         if let Some(mut modal) = self.modal.take() {
             self.nav.enter(LAYER_MODAL + modal.layer());
-            let mut kit = Kit { nav: &mut self.nav, icons: &mut self.icons, theme: model.theme };
+            let mut kit = Kit { nav: &mut self.nav, icons: &mut self.icons, theme: model.theme, text: 14.0 };
             let outcome = modal.show(ctx, &mut kit, model, self.selected_rect, &mut commands);
             match outcome {
                 Outcome::Keep => self.modal = Some(modal),
@@ -422,18 +479,21 @@ impl State {
                 }
             }
         }
-        toasts::show(ctx, model);
+        toasts::show(ctx, layout, model);
         self.nav.end();
         commands
     }
 }
 
 fn move_focus(ctx: &Context, nav: &mut Nav, dir: Dir) {
-    // Leaving a text box also ends editing it.
+    stop_typing(ctx);
+    nav.go(dir);
+}
+
+fn stop_typing(ctx: &Context) {
     if let Some(id) = ctx.memory(|m| m.focused()) {
         ctx.memory_mut(|m| m.surrender_focus(id));
     }
-    nav.go(dir);
 }
 
 fn child(ui: &mut egui::Ui, rect: Rect, alpha: f32) -> egui::Ui {
@@ -443,8 +503,21 @@ fn child(ui: &mut egui::Ui, rect: Rect, alpha: f32) -> egui::Ui {
     child
 }
 
-fn backdrop(ui: &egui::Ui, rect: Rect) {
-    ui.painter().add(widgets::gradient_rect(rect, 0.0, theme::BACKGROUND, theme::RAISED));
+/// The title of a page, and something quieter after it.
+fn page_heading(ui: &egui::Ui, layout: Layout, title: &str, note: &str) {
+    let at = egui::pos2(layout.screen.left() + layout.margin, layout.heading_y());
+    text_run(ui.painter(), at, &[
+        (title, fonts::semibold(30.0 * layout.text), theme::TEXT),
+        ("   ", fonts::regular(16.0), theme::TEXT),
+        (note, fonts::regular(18.0 * layout.text), theme::TEXT_SOFT),
+    ]);
+}
+
+/// Lets a scrolling page dissolve into the hints instead of being cut off.
+fn fade_out(ui: &egui::Ui, layout: Layout) {
+    let bottom = layout.body().bottom();
+    let band = Rect::from_x_y_ranges(ui.max_rect().x_range(), bottom - 40.0 * layout.text..=bottom + 4.0);
+    ui.painter().add(widgets::vertical_gradient(band, egui::Color32::TRANSPARENT, theme::BACKGROUND.gamma_multiply(0.95)));
 }
 
 /// Where a direction leads in a left-to-right, top-to-bottom grid. Stops at the edges.
@@ -481,7 +554,8 @@ mod tests {
 
     #[test]
     fn tabs_wrap() {
-        assert_eq!(Screen::Home.step(-1), Screen::Library);
-        assert_eq!(Screen::Library.step(1), Screen::Home);
+        assert_eq!(Screen::Home.step(-1), Screen::Settings);
+        assert_eq!(Screen::Library.step(1), Screen::Settings);
+        assert_eq!(Screen::Settings.step(1), Screen::Home);
     }
 }
