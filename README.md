@@ -63,7 +63,7 @@ The launcher window opens fullscreen, borderless, and always-on-top — that's i
 
 ### Building your library
 
-Three ways to add games, all in **Settings → Library** (gear icon, top-right):
+Three ways to add games, all in **Settings → Library** (the gear beside the battery, or Tab / View):
 
 - **Scan for Games** — checks Steam, Epic, Riot, GOG, Ubisoft Connect, EA App, and Battle.net for anything installed, and adds it automatically. Safe to click any time; it skips launchers you don't have and games already in your library. It also re-runs on its own every 15 minutes, so newly-installed games show up without you doing anything.
 - **Find More Games** — looks for games *not* tied to any launcher: standalone/DRM-free installs and Xbox app/PC Game Pass/Microsoft Store titles. By default it sweeps Program Files across every drive; the **Scan Directory** picker above the button lets you point it at a specific folder instead (an NVIDIA-style combo box of your last 5 picks, plus Browse...). Because this is a best-effort guess rather than a certainty, it shows you a checklist first — everything starts **unchecked**, so tick only what's actually a game, use **Select All**/**Unselect All** if that's faster, then **Add Selected**.
@@ -71,19 +71,21 @@ Three ways to add games, all in **Settings → Library** (gear icon, top-right):
 
 ### Screens
 
-Three screens, switchable via the top-center nav pill (mouse click, or gamepad L1/R1):
+Four pages, listed at the top centre (mouse click, gamepad L1/R1, or Q/E on the keyboard):
 
-- **Home** — the default screen. Selected game's own artwork fills the background; an infinite PS5-style carousel at the bottom lets you browse and launch.
-- **Recently Played** — a "Continue Playing" card for the last game you played, a 2x2 grid of the next 4, and a System Overview panel (games installed, storage used, session uptime).
-- **Library** — the full, searchable grid of everything in your collection.
+- **Home** — the default screen. The selected game's artwork fills the background, its name sits above its tile, and the time you've played it below. The other games follow in an endless row, with whatever doesn't fit stacked in a folder that opens the Library. What's playing on the PC shows above the right end of the row.
+- **Recently Played** — a big card with a Continue button for the last game you played, the four before it, and a This PC panel (games installed, how long the launcher has been open, storage used).
+- **Library** — the full, searchable wall of everything in your collection.
+- **Settings** — everything you can change. Back (B / Esc) returns to the page you came from.
 
 ### Navigating
 
 | Action | Controller | Keyboard | Mouse |
 |---|---|---|---|
 | Move around a screen | D-pad / left stick | Arrow keys | Click a tile |
-| Switch Home / Recently Played / Library | L1 / R1 | — | Click the nav pill |
-| Launch the selected game | A | Enter / Space | Double-click / Play button |
+| Switch Home / Recently Played / Library / Settings | L1 / R1 | Q / E | Click the page's name |
+| Settings and back | View / Share | Tab | Click Settings |
+| Launch the selected game | A | Enter / Space | Click the selected tile on Home, or double-click any tile |
 | Add a game | Y | Insert | Settings → Add Game |
 | Per-game menu (change wallpaper, revert, delete) | Menu/Start/Options | Apps key | Right-click a tile |
 | Move the cursor | Right stick | — | — |
@@ -111,13 +113,11 @@ See `production-readiness.md` for the full list of what's left before this is a 
 
 | Layer | Technology |
 |---|---|
-| Language | C# |
-| Framework | .NET 10 (LTS) |
-| UI | WPF (see context.md for why, not WinUI 3/Avalonia as originally considered) |
+| Language | Rust (2021 edition) |
+| UI | egui on OpenGL, windows by winit |
+| Windows APIs | The `windows` crate (XInput, WinRT, Win32) |
 | Database | SQLite |
-| Architecture Pattern | MVVM |
 | IPC | Named Pipes |
-| IDE | Visual Studio 2022 Community |
 
 ---
 
@@ -148,21 +148,24 @@ Fullscreen Launcher UI
 
 ## 🛠️ Running & Testing
 
-Requires the .NET 10 SDK and Windows, since WPF/XInput/named pipes are Windows-only.
+Requires Windows and a current stable Rust toolchain with the MSVC build tools.
 
 ```powershell
-# Build everything
-dotnet build
+cd rust
 
-# Run Cartridge OS (single process: tray core + launcher window; single-instance, see context.md)
-dotnet run --project src/CartridgeOS.Launcher
+# Run Cartridge OS (single process: tray core + launcher window; single-instance)
+cargo run --release -p cartridge-launcher
 
-# Run the background service (hosts a named-pipe IPC server; scanning/controller ownership hasn't moved here yet — see context.md)
-dotnet run --project src/CartridgeOS.Service
+# Run the background service in the console (hosts a named-pipe IPC server)
+cargo run -p cartridge-service
 
-# Run the automated test suite (xUnit) — wraps every self-check below as a [Fact], see src/CartridgeOS.Tests
-dotnet test
+# Run the automated tests
+cargo test --workspace
 ```
+
+The code is in `rust/crates`: `core` (library, settings, scanners, artwork, IPC), `launcher` and `service`. It reads the same `%LocalAppData%\CartridgeOS` files as the original. Set `CARTRIDGEOS_DATA_DIR` to another folder to try things out without touching your library; Discord Rich Presence stays off then.
+
+The original C#/WPF version is still in `src/`, and the Rust build uses its `Assets` folder. `context.md`, `progress.md`, `features.md` and `production-readiness.md` describe the C# version.
 
 ### Testing without a controller
 
@@ -183,41 +186,12 @@ Mouse works normally (click tiles, click the header buttons).
 
 ### Self-checks
 
-`dotnet test` (`src/CartridgeOS.Tests`) is now the primary way to run these — one xUnit `[Fact]` per check below, discoverable/runnable by any .NET test runner or CI, all green/red in one run instead of one exit code per manual invocation. The individual `--self-check-*` CLI flags below still work unchanged (same `Run()` methods, just invoked a different way) for a quick one-off check without pulling in the test SDK:
+`cargo test --workspace` covers the scanners' parsers, the executable heuristics, artwork, navigation, mouse emulation, sound and IPC. A built launcher also answers these with exit code 0 or 1:
 
 ```powershell
-# Verifies the artwork decode/cache pipeline (generates a temp image, checks decode width + cache hit/miss). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-artwork
-
-# Verifies the Steam VDF-parsing logic against sample library/manifest text (no real Steam install needed). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-steam
-
-# Verifies the Epic manifest-parsing logic against sample JSON (no real Epic install needed). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-epic
-
-# Verifies the Riot manifest-parsing logic against sample JSON (no real Riot install needed). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-riot
-
-# Verifies the exe-guessing heuristic (used for GOG/Ubisoft/EA/Battle.net) against a real temp directory. Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-executable-heuristics
-
-# Verifies the standalone-executable scanner (blocks known launcher folders, finds the real game) against a real temp directory. Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-standalone
-
-# Verifies both sound files exist and load without error (can't check anything audible headlessly). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-sound
-
-# Verifies the named-pipe transport (server + client, real round-trip) in-process, against a throwaway db. Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-ipc
-
-# Cross-process diagnostic: pings whatever's actually listening on the pipe right now (e.g. a running Service). Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --ipc-ping
-
-# Verifies right-stick deadzone math, then briefly moves and restores the real cursor to confirm the P/Invoke path works. Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-mouse-emulation
-
-# Verifies Xbox/Store JSON parsing against sample data, then actually runs the real PowerShell script as a smoke test. Exits 0/1.
-dotnet run --project src/CartridgeOS.Launcher -- --self-check-xbox
+CartridgeOS.Launcher.exe --self-check-sound   # the sound files exist and decode
+CartridgeOS.Launcher.exe --self-check-ipc     # the named-pipe transport works
+CartridgeOS.Launcher.exe --ipc-ping           # the background service is running and answers
 ```
 
 ### Notes
@@ -261,7 +235,25 @@ dotnet run --project src/CartridgeOS.Launcher -- --self-check-xbox
 
 ## 📝 Release Notes
 
-### Unreleased
+### 1.3.1
+
+- Added: updates download by themselves, with a progress button beside Settings. Restart now to update, or later: it then happens the next time Cartridge OS starts.
+- Added: a music panel for Spotify with your recent songs, playlists and search. **This needs Spotify Premium** and a free Client ID from Spotify; the panel shows the steps.
+- Added (**in testing**): a Discord panel to join and leave voice channels, mute and deafen. Until Discord approves the app, it only works for people invited as testers.
+- Added: album art in the player on Home, and icons for a plugged-in battery, Wi-Fi and Ethernet.
+- Changed: Settings is now a button beside the battery. Home backgrounds are sharp still pictures that drift slowly.
+- Fixed: missing artwork for games with shortened names, and blurry backgrounds.
+
+### 1.3.0
+
+- Changed: new look for the whole launcher. Artwork fills the screen, games are bigger, and Settings is a page of its own instead of a side panel.
+- Changed: the name of the selected game is above its tile and the time played below; "now playing" moved above the right end of the row.
+- Added: Q / E switch pages on the keyboard.
+- Added: a message in the launcher when a game can't be started (it used to be a Windows notification, hidden behind the fullscreen window).
+- Fixed: closing the on-screen search keyboard with Done threw the search away.
+- Changed: rewritten in Rust. The setup file is much smaller, and your library, settings and artwork are kept.
+
+### 1.2.0
 
 - Fixed: "Quit Game" from the in-game overlay could silently do nothing for games launched via a stub/updater exe (e.g. Plants vs Zombies) — it now also closes the real game process, not just the already-exited stub.
 - Fixed: the launcher window could get stuck behind another app after alt-tabbing away from it.

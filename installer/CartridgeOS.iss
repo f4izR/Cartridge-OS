@@ -4,7 +4,7 @@
 ; start at user logon. Requires admin (Program Files + service install).
 
 #define MyAppName "Cartridge OS"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.3.1"
 #define MyAppExeName "CartridgeOS.Launcher.exe"
 #define MyServiceExeName "CartridgeOS.Service.exe"
 #define MyServiceName "CartridgeOS"
@@ -33,6 +33,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "autostart"; Description: "Start {#MyAppName} automatically when you sign in"; GroupDescription: "Startup:"; Flags: checkedonce
+
+[InstallDelete]
+; Versions up to 1.2.0 were .NET builds with hundreds of files this one doesn't use. Everything the
+; user made (library, settings, artwork) lives in %LOCALAPPDATA%\CartridgeOS and isn't touched.
+Type: filesandordirs; Name: "{app}\Launcher"
+Type: filesandordirs; Name: "{app}\Service"
 
 [Files]
 Source: "publish\Launcher\*"; DestDir: "{app}\Launcher"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -66,6 +72,10 @@ Filename: "{sys}\sc.exe"; Parameters: "stop {#MyServiceName}"; Flags: runhidden;
 Filename: "{sys}\sc.exe"; Parameters: "delete {#MyServiceName}"; Flags: runhidden; RunOnceId: "DeleteService"
 Filename: "{cmd}"; Parameters: "/c taskkill /IM {#MyAppExeName} /F"; Flags: runhidden; RunOnceId: "KillLauncher"
 
+[UninstallDelete]
+; Where the service keeps downloaded updates.
+Type: filesandordirs; Name: "{app}\Updates"
+
 [Code]
 // Installing over a running instance would leave locked files that Inno can't overwrite; same for
 // uninstall. Both directions need the app (and its service) stopped first.
@@ -74,7 +84,8 @@ var
   ResultCode: Integer;
 begin
   Exec(ExpandConstant('{cmd}'), '/c taskkill /IM {#MyAppExeName} /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\sc.exe'), 'stop {#MyServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // Unlike "sc stop", this waits until it has really stopped and let go of its files.
+  Exec(ExpandConstant('{sys}\net.exe'), 'stop {#MyServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 function InitializeSetup(): Boolean;

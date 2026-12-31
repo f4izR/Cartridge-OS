@@ -1,0 +1,126 @@
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// User settings, stored as JSON with the same property names the .NET app used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct AppSettings {
+    pub home_carousel_auto_cycle_enabled: bool,
+    pub fullscreen_enabled: bool,
+    pub home_show_all_games: bool,
+    pub theme_accent_color1: String,
+    pub theme_accent_color2: String,
+    pub scan_directories: Vec<String>,
+    pub storage_drive_letter: Option<String>,
+    pub navigation_sound_enabled: bool,
+    pub confirm_sound_enabled: bool,
+    pub tab_switch_sound_enabled: bool,
+    pub screen_saver_enabled: bool,
+    pub screen_saver_inactivity_minutes: u32,
+    pub screen_saver_volume: f64,
+    pub screen_saver_images_folder: Option<String>,
+    pub screen_saver_music_folder: Option<String>,
+    pub steam_grid_db_api_key_override: Option<String>,
+    pub the_games_db_api_key_override: Option<String>,
+    pub music_apps: Vec<MusicAppEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct MusicAppEntry {
+    pub name: String,
+    pub executable_path: String,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            home_carousel_auto_cycle_enabled: true,
+            fullscreen_enabled: true,
+            home_show_all_games: true,
+            theme_accent_color1: "#51E7ED".into(),
+            theme_accent_color2: "#168DDC".into(),
+            scan_directories: Vec::new(),
+            storage_drive_letter: None,
+            navigation_sound_enabled: true,
+            confirm_sound_enabled: true,
+            tab_switch_sound_enabled: true,
+            screen_saver_enabled: true,
+            screen_saver_inactivity_minutes: 1,
+            screen_saver_volume: 0.3,
+            screen_saver_images_folder: None,
+            screen_saver_music_folder: None,
+            steam_grid_db_api_key_override: None,
+            the_games_db_api_key_override: None,
+            music_apps: Vec::new(),
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn load() -> Self {
+        Self::load_from(&crate::paths::settings())
+    }
+
+    /// A missing or corrupt file means defaults, never a crash.
+    pub fn load_from(path: &Path) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|json| serde_json::from_str(json.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        self.save_to(&crate::paths::settings())
+    }
+
+    /// Writes a sibling temp file and renames it over the target, so a crash mid-write can't leave
+    /// half a settings file behind.
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let temp = path.with_extension("json.tmp");
+        std::fs::write(&temp, serde_json::to_vec(self)?)?;
+        std::fs::rename(&temp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_file_written_by_the_dotnet_app() {
+        let json = r##"{"HomeCarouselAutoCycleEnabled":false,"FullscreenEnabled":true,"HomeShowAllGames":true,
+            "ThemeAccentColor1":"#B389F9","ThemeAccentColor2":"#6C3CE9","ScanDirectories":["C:\\Games"],
+            "StorageDriveLetter":null,"ScreenSaverInactivityMinutes":10,"ScreenSaverVolume":1,
+            "SteamGridDbApiKeyOverride":"abc","TheGamesDbApiKeyOverride":null,
+            "MusicApps":[{"Name":"Spotify","ExecutablePath":"C:\\Spotify.exe"}]}"##;
+        let s: AppSettings = serde_json::from_str(json).unwrap();
+        assert!(!s.home_carousel_auto_cycle_enabled);
+        assert_eq!(s.theme_accent_color1, "#B389F9");
+        assert_eq!(s.scan_directories, ["C:\\Games"]);
+        assert_eq!(s.screen_saver_inactivity_minutes, 10);
+        assert_eq!(s.screen_saver_volume, 1.0);
+        assert_eq!(s.steam_grid_db_api_key_override.as_deref(), Some("abc"));
+        assert_eq!(s.music_apps[0].name, "Spotify");
+        assert!(s.navigation_sound_enabled, "absent properties keep their defaults");
+    }
+
+    #[test]
+    fn round_trips_and_survives_corruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("settings.json");
+        assert_eq!(AppSettings::load_from(&path), AppSettings::default());
+
+        let changed = AppSettings { screen_saver_volume: 0.75, ..Default::default() };
+        changed.save_to(&path).unwrap();
+        changed.save_to(&path).unwrap();
+        assert_eq!(AppSettings::load_from(&path), changed);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\"TheGamesDbApiKeyOverride\""));
+
+        std::fs::write(&path, "{ nope").unwrap();
+        assert_eq!(AppSettings::load_from(&path), AppSettings::default());
+    }
+}
