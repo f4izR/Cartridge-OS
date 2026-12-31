@@ -63,7 +63,7 @@ The launcher window opens fullscreen, borderless, and always-on-top — that's i
 
 ### Building your library
 
-Three ways to add games, all in **Settings → Library** (the last page at the top, or Tab / View):
+Three ways to add games, all in **Settings → Library** (the gear beside the battery, or Tab / View):
 
 - **Scan for Games** — checks Steam, Epic, Riot, GOG, Ubisoft Connect, EA App, and Battle.net for anything installed, and adds it automatically. Safe to click any time; it skips launchers you don't have and games already in your library. It also re-runs on its own every 15 minutes, so newly-installed games show up without you doing anything.
 - **Find More Games** — looks for games *not* tied to any launcher: standalone/DRM-free installs and Xbox app/PC Game Pass/Microsoft Store titles. By default it sweeps Program Files across every drive; the **Scan Directory** picker above the button lets you point it at a specific folder instead (an NVIDIA-style combo box of your last 5 picks, plus Browse...). Because this is a best-effort guess rather than a certainty, it shows you a checklist first — everything starts **unchecked**, so tick only what's actually a game, use **Select All**/**Unselect All** if that's faster, then **Add Selected**.
@@ -234,6 +234,15 @@ CartridgeOS.Launcher.exe --ipc-ping           # the background service is runnin
 ---
 
 ## 📝 Release Notes
+
+### 1.3.1
+
+- Added: updates download by themselves, with a progress button beside Settings. Restart now to update, or later: it then happens the next time Cartridge OS starts.
+- Added: a music panel for Spotify with your recent songs, playlists and search. **This needs Spotify Premium** and a free Client ID from Spotify; the panel shows the steps.
+- Added (**in testing**): a Discord panel to join and leave voice channels, mute and deafen. Until Discord approves the app, it only works for people invited as testers.
+- Added: album art in the player on Home, and icons for a plugged-in battery, Wi-Fi and Ethernet.
+- Changed: Settings is now a button beside the battery. Home backgrounds are sharp still pictures that drift slowly.
+- Fixed: missing artwork for games with shortened names, and blurry backgrounds.
 
 ### 1.3.0
 

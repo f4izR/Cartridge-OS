@@ -50,7 +50,12 @@ impl Updater {
     }
 
     pub fn state(&self) -> UpdateState {
-        self.lock().clone()
+        let state = self.lock();
+        if *state == UpdateState::Idle {
+            // The installer of the last update was still running when this service started.
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+        state.clone()
     }
 
     /// Starts downloading the newest version, unless that is going on already.
@@ -166,6 +171,19 @@ mod tests {
         assert!(matches!(prepare(&folder, "99.0.0", "", true).state(), UpdateState::Failed { retry: false, .. }), "never tried twice by itself");
         assert_eq!(prepare(&folder, "0.1.0", "", true).state(), UpdateState::Idle);
         assert!(!folder.exists(), "tidied up once installed");
+
+        // While the installer still runs its file can't be deleted, so that has to happen later.
+        prepare(&folder, "0.1.0", "", true);
+        let running = |f: &Path| OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(f).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("setup.exe"), "abc").unwrap();
+        let file = running(&folder.join("setup.exe"));
+        let updater = Updater::new(folder.clone());
+        updater.state();
+        assert!(folder.exists());
+        drop(file);
+        assert_eq!(updater.state(), UpdateState::Idle);
+        assert!(!folder.exists());
     }
 
     #[test]

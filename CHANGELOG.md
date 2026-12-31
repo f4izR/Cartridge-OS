@@ -21,17 +21,20 @@ here.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-31
+
 ### Added
 - The battery icon shows when the PC is plugged in.
 - The connection icon tells Wi-Fi and Ethernet apart.
 - A music panel on Home (click the player, M on the keyboard, or X / □): shuffle, repeat, jumping within a song, and,
-  once Spotify is connected, your recently played songs, your playlists and search.
+  once Spotify is connected, your recently played songs, your playlists and search. Connecting needs Spotify Premium.
 - The player on Home shows the album art.
 - Spotify is found by itself, and comes first when several apps can play.
 - Updates download by themselves. A button beside Settings shows the progress, and once done you choose: restart now,
   or later, in which case it updates the next time Cartridge OS starts. No installer to click through.
-- A Discord panel (the button beside Settings, V on the keyboard, or the menu button on Home): see who is in your
+- In testing: a Discord panel (the button beside Settings, V on the keyboard, or the menu button on Home): see who is in your
   servers' voice channels, join and leave them, mute and deafen. The call stays in your own Discord app.
+  Until Discord approves the app, it only works for people invited as testers.
 
 ### Changed
 - Settings moved from the pages in the middle to a button beside the battery.
