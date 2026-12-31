@@ -1,9 +1,11 @@
 //! Dialogs drawn over the launcher window. Each one takes all input while it is up.
 
 use super::icons::Icon;
+use super::music::{self, MusicPanel};
 use super::settings::scan_directory_row;
 use super::widgets::{drop_shadow, focus_ring, gradient_polygon, picture, text_elided, vertical_gradient, ButtonStyle, Kit};
-use super::{fonts, Cmd};
+use super::voice::VoicePanel;
+use super::{fonts, update, Cmd};
 use crate::input::Action;
 use crate::model::Model;
 use crate::services::theme::{self, parse_hex, to_hex};
@@ -51,6 +53,9 @@ pub enum Modal {
     Color { slot: ColorSlot, color: Hsva, hex: String, rgb: [String; 3] },
     Crop(Box<Crop>),
     Scan(Scan),
+    Music(Box<MusicPanel>),
+    Voice(Box<VoicePanel>),
+    Update,
 }
 
 pub enum Outcome {
@@ -101,12 +106,19 @@ impl Modal {
             Self::Color { .. } => 4,
             Self::Crop(_) => 5,
             Self::Scan(_) => 6,
+            Self::Music(_) => 7,
+            Self::Voice(_) => 8,
+            Self::Update => 9,
         }
     }
 
     /// Buttons that open a menu also close it.
     pub fn closes_on(&self, action: Action) -> bool {
-        matches!((self, action), (Self::Power, Action::Power) | (Self::GameMenu { .. }, Action::Menu))
+        matches!(
+            (self, action),
+            (Self::Power, Action::Power) | (Self::GameMenu { .. }, Action::Menu) | (Self::Music(_), Action::Music | Action::ToggleSearch)
+                | (Self::Voice(_), Action::Voice | Action::Menu)
+        )
     }
 
     /// True if the dialog used the button itself, so it shouldn't move the focus.
@@ -127,16 +139,17 @@ impl Modal {
         true
     }
 
-    pub fn show(&mut self, ctx: &Context, kit: &mut Kit, model: &mut Model, tile: Option<Rect>, commands: &mut Vec<Cmd>) -> Outcome {
+    pub fn show(&mut self, ctx: &Context, kit: &mut Kit, model: &mut Model, tile: Option<Rect>, cover: Option<egui::TextureId>, commands: &mut Vec<Cmd>) -> Outcome {
         let screen = ctx.content_rect();
         let is_menu = matches!(self, Self::GameMenu { .. });
         let width = match self {
             Self::Power => 400.0,
             Self::GameMenu { .. } => 300.0,
-            Self::Rename { .. } | Self::ConfirmRemove { .. } => 440.0,
+            Self::Rename { .. } | Self::ConfirmRemove { .. } | Self::Update => 440.0,
             Self::Color { .. } => 284.0,
             Self::Crop(_) => CROP.x + 52.0,
             Self::Scan(_) => 620.0,
+            Self::Music(_) | Self::Voice(_) => music::WIDTH,
         };
         // The height is only known after a first, invisible pass.
         let id = Id::new(("modal", self.layer()));
@@ -149,6 +162,8 @@ impl Modal {
                 let left = if corner.x + width > screen.right() - 8.0 { tile.filter(|_| at.is_none()).map_or(corner.x, |t| t.left()) - width - 8.0 } else { corner.x };
                 pos2(left.max(8.0), corner.y.min(screen.bottom() - size.y - 8.0).max(8.0))
             }
+            // Along the right edge, where their buttons are.
+            Self::Music(_) | Self::Voice(_) => pos2(screen.right() - width - 32.0, screen.center().y - size.y / 2.0),
             _ => screen.center() - size / 2.0,
         };
         // Backdrop and dialog share one layer, so nothing can come between or swap them.
@@ -157,6 +172,9 @@ impl Modal {
             let backdrop = ui.allocate_rect(screen, Sense::click());
             if !is_menu {
                 ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(160));
+                if matches!(self, Self::Music(_) | Self::Voice(_)) && backdrop.clicked() {
+                    return Outcome::Close;
+                }
             } else if backdrop.clicked() || backdrop.secondary_clicked() {
                 return Outcome::Close;
             }
@@ -174,7 +192,7 @@ impl Modal {
             let shown = frame.show(&mut ui, |ui| {
                 ui.set_width(width - 2.0 * padding as f32 - 2.0);
                 ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-                self.contents(ui, kit, model, commands)
+                self.contents(ui, kit, model, cover, commands)
             });
             let actual = shown.response.rect.size();
             if measured != Some(actual) {
@@ -186,7 +204,7 @@ impl Modal {
         .inner
     }
 
-    fn contents(&mut self, ui: &mut Ui, kit: &mut Kit, model: &mut Model, commands: &mut Vec<Cmd>) -> Outcome {
+    fn contents(&mut self, ui: &mut Ui, kit: &mut Kit, model: &mut Model, cover: Option<egui::TextureId>, commands: &mut Vec<Cmd>) -> Outcome {
         match self {
             Self::Power => power(ui, kit, model, commands),
             Self::GameMenu { id, .. } => game_menu(ui, kit, model, *id),
@@ -195,6 +213,9 @@ impl Modal {
             Self::Color { slot, color, hex, rgb } => color_picker(ui, kit, model, *slot, color, hex, rgb),
             Self::Crop(crop) => crop.show(ui, kit, model),
             Self::Scan(scan) => scan.show(ui, kit, model),
+            Self::Music(panel) => panel.show(ui, kit, model, cover),
+            Self::Voice(panel) => panel.show(ui, kit, model),
+            Self::Update => update::show(ui, kit, model, commands),
         }
     }
 }

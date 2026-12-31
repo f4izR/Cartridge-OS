@@ -1,11 +1,12 @@
 //! The game carousel: the selected game's name over its tile, what was played under it, and what is
 //! playing on the PC at the right.
 
+use super::music::{self, MusicPanel};
 use super::widgets::{accent_ring, ease_out_cubic, elided, picture, text_elided};
 use super::{fonts, Cmd, Layout, Screen, State};
 use crate::input::Action;
 use crate::model::{Carousel, Model};
-use crate::services::media::MediaCommand;
+use crate::services::media::{is_spotify, MediaCommand};
 use crate::services::theme;
 use crate::ui::icons::Icon;
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -279,18 +280,31 @@ fn music(state: &mut State, ui: &mut Ui, side: Rect, k: f32, model: &mut Model) 
     match model.now_playing.clone() {
         Some(playing) => {
             let icon = state.playing_icon(ui.ctx(), model);
+            let cover = state.playing_cover(ui.ctx(), model);
             let painter = ui.painter().clone();
             let rect = Rect::from_min_max(pos2(side.left(), side.bottom() - 136.0 * k), side.max);
+            // The buttons come after this one, so they win where they overlap.
+            let card = ui.interact(rect, ui.id().with("music card"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             painter.rect(rect, 18.0 * k, theme::GLASS, Stroke::new(1.0_f32, theme::HAIRLINE), StrokeKind::Inside);
-            let icon_rect = Rect::from_min_size(rect.min + Vec2::splat(18.0 * k), Vec2::splat(44.0 * k));
-            painter.rect_filled(icon_rect, 10.0 * k, theme::PILL);
-            app_icon(&painter, icon, icon_rect.shrink(7.0 * k), 20.0 * k);
-            let text = icon_rect.right_center() + vec2(14.0 * k, 0.0);
-            let width = rect.right() - 18.0 * k - text.x;
-            text_elided(&painter, text - vec2(0.0, 11.0 * k), Align2::LEFT_CENTER, &playing.title, fonts::semibold(17.0 * k), theme::TEXT, width);
-            text_elided(&painter, text + vec2(0.0, 12.0 * k), Align2::LEFT_CENTER, &playing.artist, fonts::regular(14.0 * k), theme::TEXT_SOFT, width);
+            if card.hovered() {
+                painter.rect_filled(rect, 18.0 * k, theme::HAIRLINE);
+            }
+            if card.on_hover_text(format!("Open music ({})", model.label(Action::Music))).clicked() {
+                state.modal = Some(MusicPanel::open(model));
+            }
+            let inset = 16.0 * k;
+            let art = Rect::from_min_size(rect.min + Vec2::splat(inset), Vec2::splat(rect.height() - 2.0 * inset));
+            cover_or_icon(&painter, cover, icon, playing.is_spotify(), art, 10.0 * k);
+            let left = art.right() + 16.0 * k;
+            let mut width = rect.right() - inset - left;
+            text_elided(&painter, pos2(left, rect.top() + 48.0 * k), Align2::LEFT_CENTER, &playing.artist, fonts::regular(14.0 * k), theme::TEXT_SOFT, width);
+            if playing.is_spotify() {
+                music::spotify_mark(&painter, pos2(rect.right() - inset - 9.0 * k, rect.top() + 26.0 * k), 9.0 * k);
+                width -= 28.0 * k;
+            }
+            text_elided(&painter, pos2(left, rect.top() + 26.0 * k), Align2::LEFT_CENTER, &playing.title, fonts::semibold(17.0 * k), theme::TEXT, width);
 
-            let middle = pos2(rect.center().x, rect.bottom() - 14.0 * k - 20.0 * k);
+            let middle = pos2((left + rect.right() - inset) / 2.0, rect.bottom() - 14.0 * k - 20.0 * k);
             let play = if playing.playing { Icon::Pause } else { Icon::Play };
             for (id, dx, icon, command, hint) in [
                 ("previous", -58.0, Icon::Previous, MediaCommand::Previous, "Previous track"),
@@ -315,7 +329,7 @@ fn music(state: &mut State, ui: &mut Ui, side: Rect, k: f32, model: &mut Model) 
         None => {
             let (button, gap) = (56.0 * k, 10.0 * k);
             let painter = ui.painter().clone();
-            let apps = model.settings.music_apps.clone();
+            let apps = model.music_apps();
             state.selected_music = state.selected_music.min(apps.len().saturating_sub(1));
             let left = side.right() - (apps.len() + 1) as f32 * (button + gap) + gap;
             let mut launch = None;
@@ -330,7 +344,11 @@ fn music(state: &mut State, ui: &mut Ui, side: Rect, k: f32, model: &mut Model) 
                             accent_ring(&painter, rect, 14.0 * k, model.theme.accent, 1.0);
                         }
                         let icon = state.app_icon(ui.ctx(), &app.executable_path);
-                        app_icon(&painter, icon, Rect::from_center_size(rect.center(), Vec2::splat(32.0 * k)), 18.0 * k);
+                        if icon.is_none() && is_spotify(&app.executable_path) {
+                            music::spotify_mark(&painter, rect.center(), 15.0 * k);
+                        } else {
+                            app_icon(&painter, icon, Rect::from_center_size(rect.center(), Vec2::splat(32.0 * k)), 18.0 * k);
+                        }
                         if response.on_hover_text(&app.name).clicked() {
                             launch = Some(i);
                         }
@@ -346,9 +364,24 @@ fn music(state: &mut State, ui: &mut Ui, side: Rect, k: f32, model: &mut Model) 
             if let Some(index) = launch {
                 state.selected_music = index;
                 model.launch_music_app(index);
+                if is_spotify(&apps[index].executable_path) {
+                    state.modal = Some(MusicPanel::open(model));
+                }
             }
         }
     }
+}
+
+/// What is playing: its cover, or else the app it plays in.
+pub fn cover_or_icon(painter: &egui::Painter, cover: Option<egui::TextureId>, icon: Option<egui::TextureId>, spotify: bool, rect: Rect, radius: f32) {
+    if let Some(cover) = cover {
+        return music::square_picture(painter, cover, rect, radius);
+    }
+    painter.rect_filled(rect, radius, theme::PILL);
+    if icon.is_none() && spotify {
+        return music::spotify_mark(painter, rect.center(), rect.width() * 0.3);
+    }
+    app_icon(painter, icon, rect.shrink(rect.width() * 0.25), rect.width() * 0.4);
 }
 
 fn app_icon(painter: &egui::Painter, icon: Option<egui::TextureId>, rect: Rect, glyph: f32) {

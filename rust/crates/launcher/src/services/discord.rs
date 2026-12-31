@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::sync::mpsc::{channel, Sender};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CLIENT_ID: &str = "1535179486117502976";
+pub const CLIENT_ID: &str = "1535179486117502976";
 const LOG: &str = "discord.log";
 /// Replies are a few hundred bytes. Anything huge means we lost the framing.
 const MAX_FRAME: usize = 1 << 20;
@@ -48,9 +48,14 @@ fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn connect() -> Option<File> {
+/// `None` while Discord isn't running.
+pub fn open_pipe() -> Option<File> {
     let open = |i: i32| OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\discord-ipc-{i}")).ok();
-    let Some(mut pipe) = (0..10).find_map(open) else {
+    (0..10).find_map(open)
+}
+
+fn connect() -> Option<File> {
+    let Some(mut pipe) = open_pipe() else {
         append_log(LOG, "no discord-ipc pipe found, Discord isn't running");
         return None;
     };
@@ -95,7 +100,7 @@ fn set_activity(pipe: &mut File, game: Option<&str>, app_started: u64) -> io::Re
     receive(pipe).map(drop)
 }
 
-fn send(pipe: &mut impl Write, opcode: i32, payload: &Value) -> io::Result<()> {
+pub fn send(pipe: &mut impl Write, opcode: i32, payload: &Value) -> io::Result<()> {
     let json = serde_json::to_vec(payload)?;
     let mut frame = Vec::with_capacity(8 + json.len());
     frame.extend(opcode.to_le_bytes());
@@ -106,15 +111,21 @@ fn send(pipe: &mut impl Write, opcode: i32, payload: &Value) -> io::Result<()> {
 }
 
 fn receive(pipe: &mut impl Read) -> io::Result<Value> {
+    receive_frame(pipe).map(|(_, value)| value)
+}
+
+/// The opcode and its payload.
+pub fn receive_frame(pipe: &mut impl Read) -> io::Result<(i32, Value)> {
     let mut header = [0u8; 8];
     pipe.read_exact(&mut header)?;
+    let opcode = i32::from_le_bytes([header[0], header[1], header[2], header[3]]);
     let length = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
     if length > MAX_FRAME {
         return Err(io::Error::other("oversized frame"));
     }
     let mut body = vec![0u8; length];
     pipe.read_exact(&mut body)?;
-    Ok(serde_json::from_slice(&body)?)
+    Ok((opcode, serde_json::from_slice(&body)?))
 }
 
 #[cfg(test)]

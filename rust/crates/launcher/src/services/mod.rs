@@ -1,10 +1,12 @@
-pub mod animated;
 pub mod artwork_cache;
 pub mod connectivity;
 pub mod discord;
+pub mod discord_voice;
 pub mod media;
 pub mod pool;
+pub mod secrets;
 pub mod sound;
+pub mod spotify;
 pub mod theme;
 pub mod updates;
 

@@ -21,6 +21,28 @@ here.
 
 ## [Unreleased]
 
+### Added
+- The battery icon shows when the PC is plugged in.
+- The connection icon tells Wi-Fi and Ethernet apart.
+- A music panel on Home (click the player, M on the keyboard, or X / □): shuffle, repeat, jumping within a song, and,
+  once Spotify is connected, your recently played songs, your playlists and search.
+- The player on Home shows the album art.
+- Spotify is found by itself, and comes first when several apps can play.
+- Updates download by themselves. A button beside Settings shows the progress, and once done you choose: restart now,
+  or later, in which case it updates the next time Cartridge OS starts. No installer to click through.
+- A Discord panel (the button beside Settings, V on the keyboard, or the menu button on Home): see who is in your
+  servers' voice channels, join and leave them, mute and deafen. The call stays in your own Discord app.
+
+### Changed
+- Settings moved from the pages in the middle to a button beside the battery.
+- Home backgrounds are sharp still pictures that drift slowly, instead of animations.
+- Sharper covers for Steam games, and covers from other sources when Steam has none.
+- Games with a shortened name, like "ACBlackFlag", now get their artwork by the folder they are installed in.
+
+### Fixed
+- Blurry Home backgrounds: large pictures were shrunk too far, and when a download timed out a small
+  cover was stretched over the whole screen.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added

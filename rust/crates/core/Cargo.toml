@@ -8,6 +8,7 @@ rust-version.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 ureq.workspace = true
 rusqlite = { version = "0.37", features = ["bundled"] }
 windows = { workspace = true, features = [

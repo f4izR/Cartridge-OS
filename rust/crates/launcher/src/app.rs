@@ -29,7 +29,9 @@ use winit::keyboard::{Key, NamedKey};
 use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{Window, WindowId, WindowLevel};
 
-pub const LAUNCHER_PIPE: &str = "CartridgeOS.Launcher.SingleInstance";
+pub fn launcher_pipe() -> &'static str {
+    if paths::is_trial_run() { "CartridgeOS.Launcher.Trial" } else { "CartridgeOS.Launcher.SingleInstance" }
+}
 
 const SECOND: Duration = Duration::from_secs(1);
 /// "Launching..." and its splash go away after this long even if no game window was seen.
@@ -128,7 +130,7 @@ impl App {
                 })
             }
         });
-        let pipe = PipeServer::start(LAUNCHER_PIPE, {
+        let pipe = PipeServer::start(launcher_pipe(), {
             let ui = ui.clone();
             move |request: PipeRequest| {
                 if request.command != "ShowLauncher" {
@@ -138,14 +140,7 @@ impl App {
                 PipeResponse::ok("")
             }
         });
-        std::thread::spawn({
-            let ui = ui.clone();
-            move || {
-                if let Some(update) = updates::check() {
-                    ui.post(move |app| app.model.update = Some(update));
-                }
-            }
-        });
+        updates::watch(ui.clone());
         Ok(Self {
             model,
             ui,
@@ -195,7 +190,7 @@ impl App {
 
     // --- The launcher window ---
 
-    fn show_launcher(&mut self) {
+    pub fn show_launcher(&mut self) {
         let Some((host, _)) = &mut self.launcher else {
             if self.splash.is_none() && !self.requests.iter().any(|r| matches!(r, Request::Launcher | Request::Splash)) {
                 self.requests.push(Request::Launcher);
@@ -248,6 +243,10 @@ impl App {
                     }
                 }
                 Cmd::ExitApp => self.exiting = true,
+                Cmd::RestartToUpdate => match updates::restart_to_install() {
+                    Ok(()) => self.exiting = true,
+                    Err(error) => self.model.show_error(format!("Couldn't restart: {error}")),
+                },
                 Cmd::PreviewScreenSaver => self.start_saver(),
             }
         }
@@ -748,6 +747,8 @@ fn key_action(key: &Key, typing: bool, alt: bool) -> Option<Action> {
         Key::Character(c) if c.eq_ignore_ascii_case("d") => Action::Right,
         Key::Character(c) if c.eq_ignore_ascii_case("q") => Action::PreviousTab,
         Key::Character(c) if c.eq_ignore_ascii_case("e") => Action::NextTab,
+        Key::Character(c) if c.eq_ignore_ascii_case("m") => Action::Music,
+        Key::Character(c) if c.eq_ignore_ascii_case("v") => Action::Voice,
         _ => return None,
     };
     Some(action)

@@ -4,14 +4,17 @@
 use crate::app::{App, UiHandle};
 use crate::input::{Action, ControllerKind};
 use crate::platform::{shell, system};
-use crate::services::media::{Media, MediaCommand, NowPlaying};
+use crate::services::media::{self, Media, MediaCommand, NowPlaying};
+use crate::services::discord_voice::{self, DiscordVoice, Voice};
 use crate::services::pool::Pool;
 use crate::services::sound::{Clip, SoundPlayer};
+use crate::services::spotify::{self, Music, Spotify};
 use crate::services::theme::Theme;
-use crate::services::updates::{self, UpdateInfo};
+use crate::services::updates;
 use crate::services::{artwork_cache, connectivity};
 use crate::ui::modals::Modal;
 use cartridge_core::scanning::{self, standalone};
+use cartridge_core::updates::{UpdateInfo, UpdateState};
 use cartridge_core::{artwork, paths, AppSettings, Game, GameDatabase, MusicAppEntry};
 use chrono::{DateTime, Utc};
 use std::collections::HashSet;
@@ -206,17 +209,31 @@ pub struct Model {
     pub media: Media,
     pub now_playing: Option<NowPlaying>,
     pub now_playing_icon: Option<egui::ColorImage>,
+    /// The track's cover, and a number that changes with it.
+    pub now_playing_cover: (u64, Option<egui::ColorImage>),
+    pub discord: DiscordVoice,
+    pub voice: Voice,
+    pub has_discord: bool,
+    pub spotify: Spotify,
+    pub music: Music,
+    /// How to start Spotify, if it is on this PC.
+    spotify_app: Option<String>,
 
     pub controller: ControllerKind,
     pub controller_battery: Option<u8>,
-    pub device_battery: Option<u8>,
+    pub device_battery: Option<system::Battery>,
     pub cursor_locked: bool,
-    pub online: bool,
+    pub connection: connectivity::Connection,
     pub running_title: Option<String>,
 
     pub error: Option<(String, Instant)>,
     pub status: Option<(String, Instant)>,
+    /// A release the user has to install themselves.
     pub update: Option<UpdateInfo>,
+    /// One the background service takes care of.
+    pub update_state: UpdateState,
+    /// It just became ready, so ask about restarting.
+    pub update_prompt: bool,
     pub downloading_update: bool,
 
     pub scanning: bool,
@@ -249,14 +266,19 @@ impl Model {
         }
         let media = Media::start({
             let ui = ui.clone();
-            move |state, icon| {
+            move |event| {
                 ui.post(move |app| {
                     let model = &mut app.model;
-                    let same_app = state.as_ref().map(|s| &s.app) == model.now_playing.as_ref().map(|s| &s.app);
-                    if !same_app {
-                        model.now_playing_icon = icon;
+                    match event {
+                        media::Event::Playing(state, icon) => {
+                            let same_app = state.as_ref().map(|s| &s.app) == model.now_playing.as_ref().map(|s| &s.app);
+                            if !same_app {
+                                model.now_playing_icon = icon;
+                            }
+                            model.now_playing = state;
+                        }
+                        media::Event::Cover(cover) => model.now_playing_cover = (model.now_playing_cover.0 + 1, cover),
                     }
-                    model.now_playing = state;
                 })
             }
         });
@@ -273,15 +295,24 @@ impl Model {
             media,
             now_playing: None,
             now_playing_icon: None,
+            now_playing_cover: (0, None),
+            discord: DiscordVoice::start(ui.clone()),
+            voice: Voice::default(),
+            has_discord: discord_voice::installed().is_some(),
+            spotify: Spotify::start(ui.clone()),
+            music: Music::default(),
+            spotify_app: spotify::installed(),
             controller: ControllerKind::Keyboard,
             controller_battery: None,
-            device_battery: system::battery_percent(),
+            device_battery: system::battery(),
             cursor_locked: false,
-            online: true,
+            connection: connectivity::Connection::Other,
             running_title: None,
             error: None,
             status: None,
             update: None,
+            update_state: UpdateState::default(),
+            update_prompt: false,
             downloading_update: false,
             scanning: false,
             finding: false,
@@ -314,7 +345,7 @@ impl Model {
 
     /// Once a second or so, while the launcher window is open.
     pub fn tick(&mut self, now: Instant) {
-        self.device_battery = system::battery_percent();
+        self.device_battery = system::battery();
         if now >= self.next_rescan {
             self.next_rescan = now + RESCAN_INTERVAL;
             self.rescan_quietly();
@@ -363,9 +394,11 @@ impl Model {
         self.controller != ControllerKind::Keyboard
     }
 
-    /// (is it the controller's, percent) for the header, the controller's battery first.
-    pub fn battery(&self) -> Option<(bool, u8)> {
-        self.controller_battery.map(|p| (true, p)).or(self.device_battery.map(|p| (false, p)))
+    /// (is it the controller's, battery) for the header, the controller's battery first.
+    pub fn battery(&self) -> Option<(bool, system::Battery)> {
+        self.controller_battery
+            .map(|p| (true, system::Battery { percent: p, plugged_in: false }))
+            .or(self.device_battery.map(|b| (false, b)))
     }
 
     pub fn uptime_label(&self) -> String {
@@ -608,24 +641,32 @@ impl Model {
     // --- Downloaded artwork ---
 
     fn fetch_missing_artwork(&self, id: i64) {
-        let Some(tile) = self.library.get(id).filter(|t| t.game.artwork_path.is_none()) else { return };
+        let Some(tile) = self.library.get(id).filter(|t| {
+            t.game.artwork_path.is_none() || artwork::may_have_sharper_box_art(&t.game)
+        }) else { return };
         let (game, ui) = (tile.game.clone(), self.ui.clone());
+        let before = game.artwork_path.clone();
         self.downloads.run(move || {
             let Some(path) = artwork::fetch_box_art(&game) else { return };
             let path = path.to_string_lossy().into_owned();
             ui.post(move |app| {
                 let model = &mut app.model;
                 // The user may have picked something, or removed the game, in the meantime.
-                let Some(tile) = model.library.get_mut(id).filter(|t| t.game.artwork_path.is_none()) else { return };
+                let Some(tile) = model.library.get_mut(id).filter(|t| t.game.artwork_path == before) else { return };
+                if tile.game.artwork_path.as_deref() == Some(path.as_str()) {
+                    return;
+                }
                 tile.game.artwork_path = Some(path.clone());
                 let _ = model.db.update_artwork_path(id, Some(&path));
             });
         });
     }
 
-    /// Looks for a wide banner, once per game and session.
+    /// Looks for a wide still banner, once per game and session.
     pub fn fetch_missing_hero(&mut self, id: i64) {
-        let Some(tile) = self.library.get(id).filter(|t| t.game.hero_image_path.is_none()) else { return };
+        let Some(tile) = self.library.get(id).filter(|t| {
+            t.game.hero_image_path.as_deref().is_none_or(artwork::is_animated_download)
+        }) else { return };
         if !self.heroes_tried.insert(id) {
             return;
         }
@@ -635,10 +676,14 @@ impl Model {
             let path = path.to_string_lossy().into_owned();
             ui.post(move |app| {
                 let model = &mut app.model;
-                if let Some(tile) = model.library.get_mut(id) {
-                    tile.game.hero_image_path = Some(path.clone());
-                    let _ = model.db.update_hero_image_path(id, Some(&path));
+                let Some(tile) = model.library.get_mut(id) else { return };
+                let old = tile.game.hero_image_path.clone();
+                if old.as_deref() == Some(path.as_str()) {
+                    return;
                 }
+                tile.game.hero_image_path = Some(path.clone());
+                let _ = model.db.update_hero_image_path(id, Some(&path));
+                artwork_cache::purge(old.as_deref());
             });
         });
     }
@@ -748,8 +793,21 @@ impl Model {
         });
     }
 
+    /// Spotify first when it is on this PC, then the ones the user added.
+    pub fn music_apps(&self) -> Vec<MusicAppEntry> {
+        let added = &self.settings.music_apps;
+        let found = self.spotify_app.iter().filter(|_| !added.iter().any(|a| media::is_spotify(&a.executable_path)));
+        found.map(|target| MusicAppEntry { name: "Spotify".into(), executable_path: target.clone() }).chain(added.iter().cloned()).collect()
+    }
+
+    pub fn start_spotify(&mut self) {
+        if let Some(index) = self.music_apps().iter().position(|a| media::is_spotify(&a.executable_path)) {
+            self.launch_music_app(index);
+        }
+    }
+
     pub fn launch_music_app(&mut self, index: usize) {
-        let Some(app) = self.settings.music_apps.get(index).cloned() else { return };
+        let Some(app) = self.music_apps().get(index).cloned() else { return };
         match shell::open(&app.executable_path, None, true) {
             Ok(_) => self.media.send(MediaCommand::Resume(app.executable_path)),
             Err(error) => self.show_error(format!("Couldn't launch \"{}\": {}", app.name, error.message())),
@@ -803,12 +861,12 @@ impl Model {
     fn start_connectivity_probe(&self) {
         let ui = self.ui.clone();
         let _ = std::thread::Builder::new().name("connectivity".into()).spawn(move || {
-            let mut known = true;
+            let mut known = connectivity::Connection::Other;
             loop {
-                let online = connectivity::is_online();
-                if online != known {
-                    known = online;
-                    ui.post(move |app| app.model.online = online);
+                let connection = connectivity::current();
+                if connection != known {
+                    known = connection;
+                    ui.post(move |app| app.model.connection = connection);
                 }
                 std::thread::sleep(connectivity::PROBE_INTERVAL);
             }
@@ -818,7 +876,7 @@ impl Model {
 
 const EXECUTABLES: (&str, &[&str]) = ("Executable", &["exe"]);
 const IMAGES: (&str, &[&str]) = ("Images", &["png", "jpg", "jpeg"]);
-const BACKGROUNDS: (&str, &[&str]) = ("Images and animations", &["png", "jpg", "jpeg", "gif", "webp"]);
+const BACKGROUNDS: (&str, &[&str]) = ("Images", &["png", "jpg", "jpeg", "gif", "webp"]);
 
 fn file_stem(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()

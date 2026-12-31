@@ -22,6 +22,10 @@ pub enum Action {
     Menu,
     ToggleSettings,
     ToggleSearch,
+    /// M: the music panel. Controllers use the search button for it on Home.
+    Music,
+    /// V: the Discord panel. Controllers use the menu button for it on Home.
+    Voice,
     PreviousTab,
     NextTab,
     /// The Guide/PS button: overlay while a game runs, Power menu otherwise.

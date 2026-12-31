@@ -1,79 +1,124 @@
+//! Keeps the launcher up to date. The background service does the work; without it (or for a release it
+//! can't install by itself) the user gets the installer to click through.
+
+use crate::app::UiHandle;
 use crate::platform::shell;
-use cartridge_core::artwork::http_agent;
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use std::io::{Error, Read, Write};
-use std::path::Path;
+use cartridge_core::ipc::{self, PipeRequest};
+use cartridge_core::updates::{self, UpdateInfo, UpdateState};
+use std::io::Error;
+use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
 
-const VERSION_URL: &str = "https://raw.githubusercontent.com/f4izR/Cartridge-OS/main/version.json";
+/// Shows the "Updating" screen from a copy of this program, as the original is being replaced meanwhile.
+pub const FINISH_UPDATE: &str = "--finish-update";
+/// Started by that copy, so it doesn't try the same update again.
+pub const AFTER_UPDATE: &str = "--after-update";
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct UpdateInfo {
-    #[serde(alias = "Version")]
-    pub version: String,
-    #[serde(alias = "ReleaseUrl", alias = "releaseUrl")]
-    pub release_url: String,
-    #[serde(default, alias = "DownloadUrl", alias = "downloadUrl")]
-    pub download_url: Option<String>,
-    #[serde(default, alias = "Sha256")]
-    pub sha256: Option<String>,
+const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
+const POLL: Duration = Duration::from_millis(300);
+
+fn ask(command: &str, timeout: Duration) -> Option<String> {
+    ipc::send_with_timeout(ipc::service_pipe(), &PipeRequest::new(command), timeout).filter(|a| a.success)?.payload
 }
 
-/// The published release if it is newer than this build. Any failure counts as "no update".
-pub fn check() -> Option<UpdateInfo> {
-    let json = http_agent(Duration::from_secs(5)).get(VERSION_URL).call().ok()?.body_mut().read_to_string().ok()?;
-    newer_release(&json, env!("CARGO_PKG_VERSION"))
+/// `None` without a service that knows about updates.
+fn state(command: &str, timeout: Duration) -> Option<UpdateState> {
+    serde_json::from_str(&ask(command, timeout)?).ok()
 }
 
-fn newer_release(json: &str, current: &str) -> Option<UpdateInfo> {
-    let info: UpdateInfo = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
-    (parse_version(&info.version)? > parse_version(current)?).then_some(info)
+/// Looks for updates now and then for as long as the launcher runs.
+pub fn watch(ui: UiHandle) {
+    std::thread::spawn(move || {
+        let _ = std::fs::remove_file(helper()); // left from the last update
+        loop {
+            // The service may still be starting along with Windows.
+            let before = state(updates::STATUS, Duration::from_secs(10));
+            if let Some(info) = updates::check() {
+                match before.filter(|_| info.installer().is_some()) {
+                    Some(before) if wants_download(&before, &info.version) => download_now(&ui),
+                    Some(_) => follow(&ui),
+                    None => ui.post(move |app| app.model.update = Some(info)),
+                }
+            } else if before.is_some() {
+                follow(&ui);
+            }
+            std::thread::sleep(CHECK_INTERVAL);
+        }
+    });
 }
 
-fn parse_version(text: &str) -> Option<[u32; 3]> {
-    let parts: Vec<u32> = text.trim().split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
-    (2..=4).contains(&parts.len()).then(|| [parts[0], parts[1], parts.get(2).copied().unwrap_or(0)])
+fn wants_download(state: &UpdateState, newest: &str) -> bool {
+    match state {
+        UpdateState::Idle => true,
+        UpdateState::Downloading { .. } => false,
+        UpdateState::Ready { version } => version != newest,
+        UpdateState::Failed { version, retry, .. } => *retry || version != newest,
+    }
 }
 
-/// Downloads the installer, checks its hash and starts it.
-pub fn download_and_run(info: &UpdateInfo) -> std::io::Result<()> {
-    let url = info.download_url.as_deref().filter(|u| u.starts_with("https://")).ok_or(Error::other("no download URL"))?;
-    // The version comes from the network and ends up in a file name.
-    let version = parse_version(&info.version).ok_or(Error::other("bad version"))?.map(|n| n.to_string()).join(".");
-    let path = std::env::temp_dir().join(format!("CartridgeOS-Setup-{version}.exe"));
-    let mut response = http_agent(Duration::from_secs(300)).get(url).call().map_err(Error::other)?;
-    save_verified(&mut response.body_mut().as_reader(), info.sha256.as_deref(), &path)?;
-    shell::open(&path.to_string_lossy(), None, false).map_err(Error::other)?;
+/// For the "Try again" button.
+pub fn download(ui: UiHandle) {
+    std::thread::spawn(move || download_now(&ui));
+}
+
+fn download_now(ui: &UiHandle) {
+    ask(updates::DOWNLOAD, Duration::from_secs(5));
+    follow(ui);
+}
+
+/// Shows how the download is going until it ends one way or the other.
+fn follow(ui: &UiHandle) {
+    let mut shown = None;
+    loop {
+        let now = state(updates::STATUS, Duration::from_secs(5)).unwrap_or_default();
+        if shown.as_ref() != Some(&now) {
+            shown = Some(now.clone());
+            let now = now.clone();
+            ui.post(move |app| {
+                // Asked once. After "later" the button is reminder enough.
+                app.model.update_prompt |= now != app.model.update_state && matches!(now, UpdateState::Ready { .. });
+                app.model.update_state = now;
+            });
+        }
+        if !matches!(now, UpdateState::Downloading { .. }) {
+            return;
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// An update was downloaded earlier and is waiting for a restart.
+pub fn is_waiting() -> bool {
+    matches!(state(updates::STATUS, Duration::from_millis(400)), Some(UpdateState::Ready { .. }))
+}
+
+fn helper() -> PathBuf {
+    // Not the launcher's own name: the installer closes everything called that.
+    std::env::temp_dir().join("CartridgeOS.Updater.exe")
+}
+
+/// Hands over to the "Updating" screen. The launcher has to close right after.
+pub fn restart_to_install() -> std::io::Result<()> {
+    let launcher = std::env::current_exe()?;
+    std::fs::copy(&launcher, helper())?;
+    Command::new(helper()).arg(FINISH_UPDATE).arg(launcher).arg(std::process::id().to_string()).spawn()?;
     Ok(())
 }
 
-/// Never leaves a file behind whose hash doesn't match.
-fn save_verified(body: &mut impl Read, sha256: Option<&str>, path: &Path) -> std::io::Result<()> {
-    let result = (|| {
-        let mut file = std::fs::File::create(path)?;
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0u8; 1 << 16];
-        loop {
-            let read = body.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-            file.write_all(&buffer[..read])?;
-        }
-        let actual: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        match sha256.filter(|s| !s.is_empty()) {
-            Some(expected) if !expected.eq_ignore_ascii_case(&actual) => {
-                Err(Error::other("the downloaded installer failed hash verification"))
-            }
-            _ => Ok(()),
-        }
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(path);
-    }
-    result
+/// Starts the installer. Returns its process id.
+pub fn install() -> Option<u32> {
+    ask(updates::INSTALL, Duration::from_secs(20))?.parse().ok()
+}
+
+/// The way without the service: downloads the installer and opens it.
+pub fn download_and_run(info: &UpdateInfo) -> std::io::Result<()> {
+    let url = info.download_url.as_deref().filter(|u| u.starts_with("https://")).ok_or(Error::other("no download URL"))?;
+    let version = updates::file_version(&info.version).ok_or(Error::other("bad version"))?;
+    let path = std::env::temp_dir().join(format!("CartridgeOS-Setup-{version}.exe"));
+    updates::download(url, info.sha256.as_deref(), &path, |_, _| {})?;
+    shell::open(&path.to_string_lossy(), None, false).map_err(Error::other)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -81,24 +126,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn offers_only_newer_versions() {
-        let json = r#"{"version":"1.10.0","releaseUrl":"https://example.com","sha256":"ab"}"#;
-        let info = newer_release(json, "1.9.3").unwrap();
-        assert_eq!((info.version.as_str(), info.download_url, info.sha256.as_deref()), ("1.10.0", None, Some("ab")));
-        assert!(newer_release(json, "1.10.0").is_none());
-        assert!(newer_release(r#"{"Version":"2.0","ReleaseUrl":"x"}"#, "1.10.0").is_some());
-        assert!(newer_release(r#"{"Version":"soon","ReleaseUrl":"x"}"#, "1.0.0").is_none());
-        assert!(newer_release("404", "1.0.0").is_none());
-    }
-
-    #[test]
-    fn rejects_a_tampered_installer() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("setup.exe");
-        let hash = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"; // sha256("abc")
-        save_verified(&mut &b"abc"[..], Some(hash), &path).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
-        assert!(save_verified(&mut &b"abd"[..], Some(hash), &path).is_err());
-        assert!(!path.exists());
+    fn downloads_only_when_needed() {
+        let failed = |version: &str, retry| UpdateState::Failed { version: version.into(), message: String::new(), retry };
+        assert!(wants_download(&UpdateState::Idle, "2.0.0"));
+        assert!(!wants_download(&UpdateState::Downloading { version: "2.0.0".into(), done: 1, total: 2 }, "2.0.0"));
+        assert!(!wants_download(&UpdateState::Ready { version: "2.0.0".into() }, "2.0.0"));
+        assert!(wants_download(&UpdateState::Ready { version: "1.9.0".into() }, "2.0.0"));
+        assert!(wants_download(&failed("2.0.0", true), "2.0.0"));
+        assert!(!wants_download(&failed("2.0.0", false), "2.0.0"), "it wouldn't install, so don't keep trying");
+        assert!(wants_download(&failed("2.0.0", false), "2.0.1"));
     }
 }

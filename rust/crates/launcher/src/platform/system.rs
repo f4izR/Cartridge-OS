@@ -35,14 +35,22 @@ pub fn idle_time() -> Duration {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Battery {
+    pub percent: u8,
+    pub plugged_in: bool,
+}
+
 /// The PC's own battery, or `None` on a desktop.
-pub fn battery_percent() -> Option<u8> {
+pub fn battery() -> Option<Battery> {
     const NO_SYSTEM_BATTERY: u8 = 128;
     const UNKNOWN: u8 = 255;
     let mut status = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
-    (status.BatteryFlag != NO_SYSTEM_BATTERY && status.BatteryLifePercent != UNKNOWN)
-        .then_some(status.BatteryLifePercent)
+    (status.BatteryFlag != NO_SYSTEM_BATTERY && status.BatteryLifePercent != UNKNOWN).then_some(Battery {
+        percent: status.BatteryLifePercent,
+        plugged_in: status.ACLineStatus == 1,
+    })
 }
 
 /// (total, free) bytes of the drive holding `root`.

@@ -1,8 +1,10 @@
-//! Downloads box art and wide hero banners for games that have none locally. Steam games use Steam's own
-//! CDN; everything else is matched by title on SteamGridDB, then TheGamesDB. Each file is fetched once.
+//! Downloads box art and wide still hero banners for games that have none locally. Steam games use Steam's
+//! own CDN; everything else is matched by title, or by the folder it is
+//! installed in, on SteamGridDB, then TheGamesDB. Each file is fetched once.
 
 use crate::models::Game;
 use crate::paths;
+use crate::scanning::names::{match_score, search_names};
 use crate::settings::AppSettings;
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
@@ -22,9 +24,8 @@ const THE_GAMES_DB_KEY: &str = "f75af6a40def2957555e427d83ecde8d2c43afd53d94bbe0
 const DEFAULT_COOLDOWN: Duration = Duration::from_secs(60);
 const MAX_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_CONCURRENT_DOWNLOADS: usize = 4;
-
-/// Animated hero formats and the extension each is saved under.
-const ANIMATED: &[(&str, &str)] = &[("image/gif", "gif"), ("image/webp", "webp")];
+/// How alike two names must be to be the same game for certain.
+const SURE_MATCH: f32 = 0.75;
 
 /// An HTTP client that trusts what Windows trusts and reports error statuses as responses.
 pub fn http_agent(timeout: Duration) -> Agent {
@@ -40,6 +41,8 @@ pub fn http_agent(timeout: Duration) -> Agent {
 }
 
 static HTTP: LazyLock<Agent> = LazyLock::new(|| http_agent(Duration::from_secs(10)));
+// Images can be tens of MB, so they get much longer than the API requests.
+static IMAGES: LazyLock<Agent> = LazyLock::new(|| http_agent(Duration::from_secs(120)));
 static SLOTS: (Mutex<usize>, Condvar) = (Mutex::new(MAX_CONCURRENT_DOWNLOADS), Condvar::new());
 static COOLDOWNS: LazyLock<Mutex<HashMap<Source, Instant>>> = LazyLock::new(Default::default);
 
@@ -96,23 +99,35 @@ fn key<'a>(custom: &'a Option<String>, bundled: &'a str) -> &'a str {
     custom.as_deref().filter(|k| !k.trim().is_empty()).unwrap_or(bundled)
 }
 
+fn steam_cdn(id: &str, file: &str) -> String {
+    format!("https://cdn.akamai.steamstatic.com/steam/apps/{id}/{file}")
+}
+
 /// Portrait box art. Returns the cached file's path, or `None` to keep the placeholder tile. Blocks.
 pub fn fetch_box_art(game: &Game) -> Option<PathBuf> {
-    let target = cache_dir().join(format!("{}_{}.jpg", sanitize(&game.title), game.id));
-    if target.exists() {
+    let name = format!("{}_{}", sanitize(&game.title), game.id);
+    let target = cache_dir().join(format!("{name}.jpg"));
+    if let Some(id) = game.steam_app_id() {
+        // The 2x cover is sharper; fall back to the old 600x900 one.
+        let sharp = cache_dir().join(format!("{name}_2x.jpg"));
+        for (url, dest) in [(steam_cdn(id, "library_600x900_2x.jpg"), &sharp), (steam_cdn(id, "library_600x900.jpg"), &target)] {
+            if dest.exists() {
+                return Some(dest.clone());
+            }
+            let _slot = Slot::acquire();
+            if download(&game.title, &url, dest) {
+                return Some(dest.clone());
+            }
+        }
+    } else if target.exists() {
         return Some(target);
     }
     let _slot = Slot::acquire();
-    let url = match game.steam_app_id() {
-        Some(id) => Some(format!("https://cdn.akamai.steamstatic.com/steam/apps/{id}/library_600x900.jpg")),
-        None => {
-            let settings = AppSettings::load();
-            steam_grid_db_box_art(&game.title, key(&settings.steam_grid_db_api_key_override, STEAM_GRID_DB_KEY))
-                .or_else(|| {
-                    the_games_db_box_art(&game.title, key(&settings.the_games_db_api_key_override, THE_GAMES_DB_KEY))
-                })
-        }
-    };
+    let settings = AppSettings::load();
+    let url = steam_grid_db_box_art(game, key(&settings.steam_grid_db_api_key_override, STEAM_GRID_DB_KEY))
+        .or_else(|| {
+            the_games_db_box_art(game, key(&settings.the_games_db_api_key_override, THE_GAMES_DB_KEY))
+        });
     let Some(url) = url else {
         log(&format!("{}: no source URL found from any source", game.title));
         return None;
@@ -120,63 +135,94 @@ pub fn fetch_box_art(game: &Game) -> Option<PathBuf> {
     download(&game.title, &url, &target).then_some(target)
 }
 
-/// Wide banner for the Home background, animated when one exists. Blocks.
+/// True for a Steam game still showing the old, smaller downloaded cover.
+pub fn may_have_sharper_box_art(game: &Game) -> bool {
+    let old = cache_dir().join(format!("{}_{}.jpg", sanitize(&game.title), game.id));
+    game.steam_app_id().is_some() && game.artwork_path.as_deref() == Some(old.to_string_lossy().as_ref())
+}
+
+/// Sharp still banner for the Home background. Blocks.
 pub fn fetch_hero(game: &Game) -> Option<PathBuf> {
     let base = format!("{}_{}_hero", sanitize(&game.title), game.id);
-    let file = |ext: &str| cache_dir().join(format!("{base}.{ext}"));
-    if let Some(cached) = hero_extensions().map(file).find(|p| p.exists()) {
-        return Some(cached);
+    let target = cache_dir().join(format!("{base}.jpg"));
+    if target.exists() {
+        return Some(target);
     }
+    let mut urls = Vec::new();
+    if let Some(id) = game.steam_app_id() {
+        urls.push(steam_cdn(id, "library_hero_2x.jpg"));
+    }
+    if let Some(url) = steam_grid_db_hero(game) {
+        urls.push(url);
+    }
+    if let Some(id) = game.steam_app_id() {
+        urls.push(steam_cdn(id, "library_hero.jpg"));
+    }
+    for url in urls {
+        if download(&game.title, &url, &target) {
+            for ext in ["gif", "webp"] {
+                let _ = std::fs::remove_file(cache_dir().join(format!("{base}.{ext}")));
+            }
+            return Some(target);
+        }
+    }
+    None
+}
+
+/// SteamGridDB's best hero URL, or `None` on no match, cooldown, or error.
+fn steam_grid_db_hero(game: &Game) -> Option<String> {
     if !Source::SteamGridDb.is_available() {
         log(&format!("{}: SteamGridDB is cooling down after a recent 429, skipping hero fetch", game.title));
         return None;
     }
-
     let settings = AppSettings::load();
     let api_key = key(&settings.steam_grid_db_api_key_override, STEAM_GRID_DB_KEY);
     let platform = match game.steam_app_id() {
         Some(id) => format!("steam/{id}"),
-        None => format!("game/{}", steam_grid_db_game_id(&game.title, api_key)?),
+        None => format!("game/{}", steam_grid_db_game_id(game, api_key)?),
     };
     let heroes: GridList = steam_grid_db(
         &game.title,
-        &format!("heroes/{platform}?dimensions=1920x620,3840x1240&types=animated,static"),
+        &format!("heroes/{platform}?dimensions=1920x620,3840x1240&types=static"),
         api_key,
     )?;
-    let Some((url, ext)) = pick_hero(heroes) else {
+    let url = pick_hero(heroes);
+    if url.is_none() {
         log(&format!("{}: SteamGridDB matched but has no hero image for {platform}", game.title));
-        return None;
-    };
-    let target = file(ext);
-    download(&game.title, &url, &target).then_some(target)
+    }
+    url
+}
+
+/// Whether a path is an animated hero format saved in the download cache.
+pub fn is_animated_download(path: &str) -> bool {
+    let path = Path::new(path);
+    path.starts_with(cache_dir())
+        && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("gif") || e.eq_ignore_ascii_case("webp"))
 }
 
 /// Deletes everything downloaded for a game that is being removed.
 pub fn purge_downloads(title: &str, id: i64) {
     let base = format!("{}_{id}", sanitize(title));
-    let _ = std::fs::remove_file(cache_dir().join(format!("{base}.jpg")));
-    for ext in hero_extensions() {
-        let _ = std::fs::remove_file(cache_dir().join(format!("{base}_hero.{ext}")));
+    for name in [
+        format!("{base}.jpg"),
+        format!("{base}_2x.jpg"),
+        format!("{base}_hero.jpg"),
+        format!("{base}_hero.gif"),
+        format!("{base}_hero.webp"),
+    ] {
+        let _ = std::fs::remove_file(cache_dir().join(name));
     }
 }
 
-fn hero_extensions() -> impl Iterator<Item = &'static str> {
-    ANIMATED.iter().map(|(_, ext)| *ext).chain(["jpg"])
-}
-
-/// The first animated image, else the first of any kind.
-fn pick_hero(list: GridList) -> Option<(String, &'static str)> {
-    let extension = |grid: &Grid| {
-        let mime = grid.mime.as_deref()?;
-        ANIMATED.iter().find(|(m, _)| m.eq_ignore_ascii_case(mime)).map(|(_, ext)| *ext)
-    };
+/// The first 3840-wide hero, else the first of any size.
+fn pick_hero(list: GridList) -> Option<String> {
     let grids = list.data.unwrap_or_default();
-    let picked = grids.iter().find(|g| extension(g).is_some()).or(grids.first())?;
-    Some((picked.url.clone()?, extension(picked).unwrap_or("jpg")))
+    let picked = grids.iter().find(|g| g.width.is_some_and(|w| w >= 3840)).or(grids.first())?;
+    picked.url.clone()
 }
 
 fn download(title: &str, url: &str, target: &Path) -> bool {
-    let result = HTTP.get(url).call().map_err(|e| e.to_string()).and_then(|mut response| {
+    let result = IMAGES.get(url).call().map_err(|e| e.to_string()).and_then(|mut response| {
         if !response.status().is_success() {
             return Err(format!("HTTP {}", response.status()));
         }
@@ -253,17 +299,38 @@ fn steam_grid_db<T: DeserializeOwned>(title: &str, path: &str, api_key: &str) ->
     get_json(Source::SteamGridDb, title, what, &url, Some(api_key))
 }
 
-fn steam_grid_db_game_id(title: &str, api_key: &str) -> Option<i64> {
-    let found: IdList = steam_grid_db(title, &format!("search/autocomplete/{}", percent_encode(title)), api_key)?;
-    let id = found.data.and_then(|d| d.first().map(|g| g.id));
-    if id.is_none() {
-        log(&format!("{title}: SteamGridDB search returned no matches"));
+/// Asks a site for each name the game might be known by, nearest first, and settles on the first one
+/// it clearly recognises. Failing that, its best guess for the title itself.
+fn find_game(game: &Game, search: impl Fn(&str) -> Option<Vec<Found>>) -> Option<i64> {
+    let mut guess = None;
+    for (i, name) in search_names(&game.title, &game.executable_path).iter().enumerate() {
+        let found = search(name)?;
+        let scored = found.iter().map(|f| (match_score(name, &f.name), f.id));
+        // Of equally good ones the first wins, since sites list the likeliest first.
+        if let Some((_, id)) = scored.filter(|(score, _)| *score >= SURE_MATCH).reduce(|a, b| if b.0 > a.0 { b } else { a }) {
+            log(&format!("{}: found as \"{name}\"", game.title));
+            return Some(id);
+        }
+        if i == 0 {
+            guess = found.first().map(|f| f.id);
+        }
     }
-    id
+    if guess.is_none() {
+        log(&format!("{}: search returned no matches", game.title));
+    }
+    guess
 }
 
-fn steam_grid_db_box_art(title: &str, api_key: &str) -> Option<String> {
-    let id = steam_grid_db_game_id(title, api_key)?;
+fn steam_grid_db_game_id(game: &Game, api_key: &str) -> Option<i64> {
+    find_game(game, |name| {
+        let list: FoundList = steam_grid_db(&game.title, &format!("search/autocomplete/{}", percent_encode(name)), api_key)?;
+        Some(list.data.unwrap_or_default())
+    })
+}
+
+fn steam_grid_db_box_art(game: &Game, api_key: &str) -> Option<String> {
+    let title = &game.title;
+    let id = steam_grid_db_game_id(game, api_key)?;
     let grids: GridList = steam_grid_db(title, &format!("grids/game/{id}?dimensions=600x900"), api_key)?;
     let url = grids.data.and_then(|d| d.into_iter().next()).and_then(|g| g.url);
     if url.is_none() {
@@ -272,19 +339,14 @@ fn steam_grid_db_box_art(title: &str, api_key: &str) -> Option<String> {
     url
 }
 
-fn the_games_db_box_art(title: &str, api_key: &str) -> Option<String> {
+fn the_games_db_box_art(game: &Game, api_key: &str) -> Option<String> {
+    let title = &game.title;
     let base = "https://api.thegamesdb.net/v1/Games";
-    let search: TgdbSearch = get_json(
-        Source::TheGamesDb,
-        title,
-        "ByGameName",
-        &format!("{base}/ByGameName?apikey={api_key}&name={}", percent_encode(title)),
-        None,
-    )?;
-    let Some(id) = search.data.and_then(|d| d.games).and_then(|g| g.first().map(|g| g.id)) else {
-        log(&format!("{title}: ByGameName returned no matches"));
-        return None;
-    };
+    let id = find_game(game, |name| {
+        let url = format!("{base}/ByGameName?apikey={api_key}&name={}", percent_encode(name));
+        let list: TgdbSearch = get_json(Source::TheGamesDb, title, "ByGameName", &url, None)?;
+        Some(list.data.and_then(|d| d.games).unwrap_or_default())
+    })?;
     let images: TgdbImages = get_json(
         Source::TheGamesDb,
         title,
@@ -325,13 +387,15 @@ pub fn percent_encode(text: &str) -> String {
 }
 
 #[derive(Deserialize)]
-struct IdList {
-    data: Option<Vec<Id>>,
+struct FoundList {
+    data: Option<Vec<Found>>,
 }
 
 #[derive(Deserialize)]
-struct Id {
+struct Found {
     id: i64,
+    #[serde(default, alias = "game_title")]
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -342,7 +406,7 @@ struct GridList {
 #[derive(Deserialize)]
 struct Grid {
     url: Option<String>,
-    mime: Option<String>,
+    width: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -352,7 +416,7 @@ struct TgdbSearch {
 
 #[derive(Deserialize)]
 struct TgdbGames {
-    games: Option<Vec<Id>>,
+    games: Option<Vec<Found>>,
 }
 
 #[derive(Deserialize)]
@@ -383,13 +447,23 @@ mod tests {
     use chrono::TimeZone;
 
     #[test]
-    fn heroes_prefer_animation() {
+    fn hero_prefers_widescreen() {
         let parse = |json| serde_json::from_str::<GridList>(json).unwrap();
-        let mixed = parse(r#"{"data":[{"url":"a","mime":"image/png"},{"url":"b","mime":"image/webp"}]}"#);
-        assert_eq!(pick_hero(mixed), Some(("b".into(), "webp")));
-        assert_eq!(pick_hero(parse(r#"{"data":[{"url":"a","mime":"image/png"}]}"#)), Some(("a".into(), "jpg")));
+        let mixed = parse(r#"{"data":[{"url":"a","width":1920},{"url":"b","width":3840}]}"#);
+        assert_eq!(pick_hero(mixed).as_deref(), Some("b"));
+        let small = parse(r#"{"data":[{"url":"a","width":1920},{"url":"b","width":1920}]}"#);
+        assert_eq!(pick_hero(small).as_deref(), Some("a"));
         assert_eq!(pick_hero(parse(r#"{"data":[]}"#)), None);
         assert_eq!(pick_hero(parse(r#"{"success":false}"#)), None);
+    }
+
+    #[test]
+    fn animated_downloads_are_detected() {
+        let dir = cache_dir();
+        assert!(is_animated_download(&dir.join("x_hero.GIF").to_string_lossy()));
+        assert!(is_animated_download(&dir.join("x_hero.webp").to_string_lossy()));
+        assert!(!is_animated_download(&dir.join("x_hero.jpg").to_string_lossy()));
+        assert!(!is_animated_download(&std::env::temp_dir().join("x_hero.gif").to_string_lossy()));
     }
 
     #[test]
@@ -399,6 +473,26 @@ mod tests {
         let parse = || serde_json::from_str::<TgdbImages>(json).unwrap();
         assert_eq!(front_box_art(parse(), 7).as_deref(), Some("https://x/front.jpg"));
         assert_eq!(front_box_art(parse(), 8), None);
+    }
+
+    #[test]
+    fn a_mangled_title_is_found_by_its_folder() {
+        let found = |id, name: &str| Found { id, name: name.into() };
+        let site = |name: &str| {
+            Some(match name {
+                "Assassin Creed Black Flag Resynced" => vec![
+                    found(2, "Assassin's Creed IV: Black Flag"),
+                    found(1, "Assassin's Creed Black Flag Resynced"),
+                ],
+                "Doom Thing" => vec![found(9, "DOOM: The Dark Ages")],
+                _ => vec![],
+            })
+        };
+        let game = Game::new("ACBlackFlag", r"D:\Zolim\Assassin Creed Black Flag Resynced\ACBlackFlag.exe");
+        assert_eq!(find_game(&game, site), Some(1));
+        assert_eq!(find_game(&Game::new("Doom Thing", r"D:\Games\d.exe"), site), Some(9), "a guess beats nothing");
+        assert_eq!(find_game(&Game::new("Nope", r"D:\Games\n.exe"), site), None);
+        assert_eq!(find_game(&game, |_| None), None);
     }
 
     #[test]

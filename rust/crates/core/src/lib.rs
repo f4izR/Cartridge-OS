@@ -8,6 +8,7 @@ pub mod models;
 pub mod paths;
 pub mod scanning;
 pub mod settings;
+pub mod updates;
 pub mod winutil;
 
 pub use database::GameDatabase;

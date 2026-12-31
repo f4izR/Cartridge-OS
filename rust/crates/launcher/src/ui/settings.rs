@@ -143,7 +143,7 @@ impl Page<'_> {
         ui.add_space(20.0);
 
         action(ui, "Add Music App");
-        description(ui, "Shown as a quick-launch icon on Home whenever nothing's currently playing (Spotify, etc.) — launching it starts the app minimized in the background and resumes its last playback.", 8.0);
+        description(ui, "Shown as a quick-launch icon on Home whenever nothing's currently playing. Spotify is added by itself when it's installed — launching it starts the app minimized in the background and resumes its last playback.", 8.0);
         let mut remove = None;
         for (i, app) in self.model.settings.music_apps.iter().enumerate() {
             ui.push_id(("music app", i), |ui| {
@@ -429,8 +429,8 @@ const CONTROLS: [(&str, Rows); 3] = [
         ("A / ✕", "Confirm — launch the selected game, or activate whatever's focused in a menu"),
         ("B / ○", "Back — closes a dialog or the search, and leaves Settings"),
         ("Y / △", "Add Game (opens the file picker)"),
-        ("X / □", "Search — Library screen only"),
-        ("Menu (☰) / Options", "Opens the selected game's options (Change Wallpaper / Delete Game) — Library screen only"),
+        ("X / □", "Opens the music panel on Home, and the search in Library"),
+        ("Menu (☰) / Options", "Opens Discord voice on Home, and the selected game's options (Change Wallpaper / Delete Game) in Library"),
         ("View / Share", "Goes to Settings and back"),
         ("LB / L1 and RB / R1", "Switch between Home, Recently Played, Library, and Settings"),
         ("Guide / PS button", "Toggles the in-game overlay while a game is running, opens the Power menu otherwise"),
@@ -440,6 +440,8 @@ const CONTROLS: [(&str, Rows); 3] = [
     ("Keyboard / Window", &[
         ("Q and E", "Switch between Home, Recently Played, Library, and Settings"),
         ("Tab", "Goes to Settings and back"),
+        ("M", "Opens and closes the music panel"),
+        ("V", "Opens and closes the Discord panel"),
         ("Win + Shift + Left / Right", "Moves Cartridge OS to the other monitor, on a multi-monitor setup"),
     ]),
     ("Testing the overlay", &[

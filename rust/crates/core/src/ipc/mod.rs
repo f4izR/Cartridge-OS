@@ -10,7 +10,12 @@ pub use server::PipeServer;
 
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_PIPE_NAME: &str = "CartridgeOS.IPC";
+const SERVICE_PIPE: &str = "CartridgeOS.IPC";
+
+/// Where the background service listens. Trial runs have their own, away from the installed one.
+pub fn service_pipe() -> &'static str {
+    if crate::paths::is_trial_run() { "CartridgeOS.IPC.Trial" } else { SERVICE_PIPE }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]

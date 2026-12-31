@@ -1,11 +1,16 @@
 use super::widgets::{glyph_button, UNIT};
-use super::{fonts, Cmd, Layout, Modal, Screen, State};
+use super::voice::VoicePanel;
+use super::{fonts, update, Cmd, Layout, Modal, Screen, State};
 use crate::input::Action;
 use crate::model::Model;
+use crate::platform::system::Battery;
+use crate::services::connectivity::Connection;
 use crate::services::{asset, artwork_cache, theme};
+use cartridge_core::updates::UpdateState;
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Painter, Rect, Sense, Stroke, StrokeKind, Ui};
 
-const TABS: [&str; 4] = ["Home", "Recently Played", "Library", "Settings"];
+/// The pages in the middle of the header. Settings has its own button beside the battery.
+const TABS: [(&str, Screen); 3] = [("Home", Screen::Home), ("Recently Played", Screen::Recent), ("Library", Screen::Library)];
 
 pub fn show(state: &mut State, ui: &mut Ui, layout: Layout, model: &mut Model, commands: &mut Vec<Cmd>) {
     let row = layout.header_row();
@@ -35,13 +40,13 @@ fn logo(state: &mut State, ui: &Ui, row: Rect, k: f32) -> f32 {
 fn tabs(state: &mut State, ui: &mut Ui, row: Rect, k: f32, model: &mut Model) {
     let font = fonts::semibold(16.0 * k);
     let padding = 24.0 * k;
-    let widths = TABS.map(|name| text_width(ui.painter(), name, &font) + 2.0 * padding);
+    let widths = TABS.map(|(name, _)| text_width(ui.painter(), name, &font) + 2.0 * padding);
     let bar = Rect::from_center_size(row.center(), vec2(widths.iter().sum(), 40.0 * k));
 
-    // The pill slides from page to page.
-    let mut pill = bar;
+    // The pill slides from page to page. In Settings it waits, unseen, at the end it left from.
+    let mut pill = Rect::from_min_max(pos2(bar.right() - widths[2], bar.top()), bar.max);
     let mut x = bar.left();
-    for (screen, width) in Screen::ALL.into_iter().zip(widths) {
+    for ((_, screen), width) in TABS.into_iter().zip(widths) {
         if state.screen == screen {
             pill = Rect::from_min_size(pos2(x, bar.top()), vec2(width, bar.height()));
         }
@@ -49,10 +54,11 @@ fn tabs(state: &mut State, ui: &mut Ui, row: Rect, k: f32, model: &mut Model) {
     }
     let slide = |id: &str, to: f32| ui.ctx().animate_value_with_time(ui.id().with(id), to, 0.14);
     let pill = Rect::from_x_y_ranges(slide("pill left", pill.left())..=slide("pill right", pill.right()), pill.y_range());
-    ui.painter().rect_filled(pill, pill.height() / 2.0, theme::PILL);
+    let shown = ui.ctx().animate_bool_with_time(ui.id().with("pill"), state.screen != Screen::Settings, 0.14);
+    ui.painter().rect_filled(pill, pill.height() / 2.0, theme::PILL.gamma_multiply(shown));
 
     let mut x = bar.left();
-    for (name, (screen, width)) in TABS.into_iter().zip(Screen::ALL.into_iter().zip(widths)) {
+    for ((name, screen), width) in TABS.into_iter().zip(widths) {
         let tab = Rect::from_min_size(pos2(x, bar.top()), vec2(width, bar.height()));
         x += width;
         let response = ui.interact(tab, ui.id().with(name), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
@@ -86,15 +92,23 @@ fn status(state: &mut State, ui: &mut Ui, row: Rect, k: f32, model: &mut Model) 
     let now = chrono::Local::now();
     put(&now.format("%-I:%M %p").to_string(), fonts::semibold(16.0 * k), theme::TEXT, 18.0)
         .on_hover_text(now.format("%A, %-d %B").to_string());
-    let (glyph, color, text) =
-        if model.online { ("\u{E701}", theme::TEXT, "Online") } else { ("\u{EB5E}", theme::ERROR, "Offline") };
+    let (glyph, color, text) = match model.connection {
+        Connection::WiFi => ("\u{E701}", theme::TEXT, "Connected by Wi-Fi"),
+        Connection::Ethernet => ("\u{E839}", theme::TEXT, "Connected by Ethernet"),
+        Connection::Other => ("\u{E774}", theme::TEXT, "Online"),
+        Connection::Offline => ("\u{EB5E}", theme::ERROR, "Offline"),
+    };
     put(glyph, fonts::icon(16.0 * k), color, 16.0).on_hover_text(text);
-    if let Some((controller, percent)) = model.battery() {
+    if let Some((controller, battery)) = model.battery() {
         let what = if controller { "Controller" } else { "PC" };
-        let hint = format!("{what} battery at {percent}%");
-        let color = if percent <= 15 { theme::ERROR } else { theme::TEXT };
-        put(&format!("{percent}%"), fonts::semibold(14.0 * k), color, 7.0).on_hover_text(&hint);
-        put(battery_glyph(percent), fonts::icon(18.0 * k), color, if controller { 7.0 } else { 16.0 }).on_hover_text(&hint);
+        let hint = if battery.plugged_in {
+            format!("{what} battery at {}%, plugged in", battery.percent)
+        } else {
+            format!("{what} battery at {}%", battery.percent)
+        };
+        let color = if battery.percent <= 15 && !battery.plugged_in { theme::ERROR } else { theme::TEXT };
+        put(&format!("{}%", battery.percent), fonts::semibold(14.0 * k), color, 7.0).on_hover_text(&hint);
+        put(battery_glyph(battery), fonts::icon(23.0 * k), color, if controller { 7.0 } else { 16.0 }).on_hover_text(&hint);
         if controller {
             put("\u{E7FC}", fonts::icon(16.0 * k), theme::TEXT, 16.0).on_hover_text(&hint);
         }
@@ -102,14 +116,53 @@ fn status(state: &mut State, ui: &mut Ui, row: Rect, k: f32, model: &mut Model) 
     if model.cursor_locked {
         put("\u{E72E}", fonts::icon(15.0 * k), model.theme.accent, 16.0).on_hover_text("Cursor locked (hold both triggers to unlock)");
     }
+
+    let current = state.screen == Screen::Settings;
+    let gear = Rect::from_center_size(pos2(right - 14.0 * k, row.center().y), egui::Vec2::splat(40.0 * k));
+    if current {
+        ui.painter().circle_filled(gear.center(), gear.width() / 2.0, theme::PILL);
+    }
+    if glyph_button(ui, "settings", gear, "\u{E713}", 18.0 * k, theme::TEXT, Some(theme::PILL))
+        .on_hover_text(format!("Settings ({})", model.label(Action::ToggleSettings)))
+        .clicked()
+        && !current
+    {
+        state.set_screen(model, Screen::Settings);
+    }
+
+    let mut beside = gear.translate(vec2(-42.0 * k, 0.0));
+    if model.update_state != UpdateState::Idle {
+        if let Some(panel) = update::button(ui, beside, k, model) {
+            state.modal = Some(panel);
+        }
+        beside = beside.translate(vec2(-42.0 * k, 0.0));
+    }
+
+    if model.has_discord {
+        // Green while in a call, as in Discord itself.
+        let (color, hint) = match &model.voice.current {
+            Some(call) => (theme::SUCCESS, format!("In {} on Discord", call.channel.name)),
+            None => (theme::TEXT, "Discord voice".to_owned()),
+        };
+        if glyph_button(ui, "discord", beside, "\u{E95B}", 18.0 * k, color, Some(theme::PILL))
+            .on_hover_text(if state.screen == Screen::Home { format!("{hint} ({})", model.label(Action::Voice)) } else { hint })
+            .clicked()
+        {
+            state.modal = Some(VoicePanel::open(model));
+        }
+    }
 }
 
 /// Segoe MDL2 has one battery per ten percent.
-fn battery_glyph(percent: u8) -> &'static str {
+fn battery_glyph(battery: Battery) -> &'static str {
     const LEVELS: [&str; 11] = [
         "\u{E850}", "\u{E851}", "\u{E852}", "\u{E853}", "\u{E854}", "\u{E855}", "\u{E856}", "\u{E857}", "\u{E858}", "\u{E859}", "\u{E83F}",
     ];
-    LEVELS[(percent.min(100) / 10) as usize]
+    const CHARGING: [&str; 11] = [
+        "\u{E85A}", "\u{E85B}", "\u{E85C}", "\u{E85D}", "\u{E85E}", "\u{E85F}", "\u{E860}", "\u{E861}", "\u{E862}", "\u{E83E}", "\u{EA93}",
+    ];
+    let table = if battery.plugged_in { &CHARGING } else { &LEVELS };
+    table[(battery.percent.min(100) / 10) as usize]
 }
 
 /// Resume and Close for a game left running in the background.
@@ -235,6 +288,8 @@ pub fn hints(state: &State, ui: &Ui, layout: Layout, model: &Model) {
         (state.shows_music_row(model), "▲▼", "Music apps"),
         (playing, "▲", if model.now_playing.as_ref().is_some_and(|p| p.playing) { "Pause" } else { "Resume" }),
         (playing, "▼", "Next track"),
+        (screen == Screen::Home, model.label(Action::Music), "Music"),
+        (screen == Screen::Home && model.has_discord, model.label(Action::Voice), "Discord"),
         (library, model.label(Action::Menu), "Options"),
         (library && pad, model.label(Action::ToggleSearch), "Search"),
         (screen != Screen::Settings, model.label(Action::Secondary), "Add game"),

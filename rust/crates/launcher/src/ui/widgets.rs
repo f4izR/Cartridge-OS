@@ -295,7 +295,7 @@ pub fn picture(painter: &Painter, texture: TextureId, size: Vec2, rect: Rect, ra
 }
 
 /// The centred part of a picture that fills `target` without distortion.
-fn cover_uv(picture: Vec2, target: Vec2, zoom: f32) -> Rect {
+pub fn cover_uv(picture: Vec2, target: Vec2, zoom: f32) -> Rect {
     let scale = (target.x / picture.x).max(target.y / picture.y) * zoom.max(1.0);
     let visible = vec2(target.x / (picture.x * scale), target.y / (picture.y * scale));
     Rect::from_center_size(pos2(0.5, 0.5), visible)

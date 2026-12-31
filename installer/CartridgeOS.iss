@@ -72,6 +72,10 @@ Filename: "{sys}\sc.exe"; Parameters: "stop {#MyServiceName}"; Flags: runhidden;
 Filename: "{sys}\sc.exe"; Parameters: "delete {#MyServiceName}"; Flags: runhidden; RunOnceId: "DeleteService"
 Filename: "{cmd}"; Parameters: "/c taskkill /IM {#MyAppExeName} /F"; Flags: runhidden; RunOnceId: "KillLauncher"
 
+[UninstallDelete]
+; Where the service keeps downloaded updates.
+Type: filesandordirs; Name: "{app}\Updates"
+
 [Code]
 // Installing over a running instance would leave locked files that Inno can't overwrite; same for
 // uninstall. Both directions need the app (and its service) stopped first.
@@ -80,7 +84,8 @@ var
   ResultCode: Integer;
 begin
   Exec(ExpandConstant('{cmd}'), '/c taskkill /IM {#MyAppExeName} /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\sc.exe'), 'stop {#MyServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // Unlike "sc stop", this waits until it has really stopped and let go of its files.
+  Exec(ExpandConstant('{sys}\net.exe'), 'stop {#MyServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 function InitializeSetup(): Boolean;

@@ -1,12 +1,15 @@
 //! The background service. Started by Windows it runs as the "CartridgeOS" service; started by hand it
 //! runs in the console until Ctrl+C. Restarting it after a crash is set up by the installer.
 
-use cartridge_core::ipc::{PipeRequest, PipeResponse, PipeServer, DEFAULT_PIPE_NAME};
-use cartridge_core::{paths, GameDatabase};
+mod updater;
+
+use cartridge_core::ipc::{service_pipe, PipeRequest, PipeResponse, PipeServer};
+use cartridge_core::{paths, updates, GameDatabase};
 use std::ffi::OsString;
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::Duration;
+use updater::Updater;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
 };
@@ -36,9 +39,9 @@ fn main() -> ExitCode {
 }
 
 fn run_in_console() -> ExitCode {
-    match listen(DEFAULT_PIPE_NAME) {
+    match listen(service_pipe()) {
         Ok(_server) => {
-            println!("IPC server listening on pipe '{DEFAULT_PIPE_NAME}'. Press Ctrl+C to stop.");
+            println!("IPC server listening on pipe '{}'. Press Ctrl+C to stop.", service_pipe());
             loop {
                 std::thread::park();
             }
@@ -67,7 +70,7 @@ fn run_as_service() -> windows_service::Result<()> {
         _ => ServiceControlHandlerResult::NotImplemented,
     })?;
 
-    let server = match listen(DEFAULT_PIPE_NAME) {
+    let server = match listen(service_pipe()) {
         Ok(server) => server,
         Err(error) => {
             paths::append_log(LOG, &format!("couldn't open the game library: {error}"));
@@ -98,15 +101,27 @@ fn status(state: ServiceState, exit_code: ServiceExitCode) -> ServiceStatus {
 fn listen(pipe_name: &str) -> Result<PipeServer, String> {
     std::fs::create_dir_all(paths::data_dir()).map_err(|e| e.to_string())?;
     let library = GameDatabase::open(paths::database()).map_err(|e| e.to_string())?;
-    Ok(PipeServer::start(pipe_name, move |request| answer(&request, &library)))
+    let folder = updater::default_folder().ok_or("no folder for updates")?;
+    let updater = Updater::new(folder);
+    Ok(PipeServer::start(pipe_name, move |request| answer(&request, &library, &updater)))
 }
 
-fn answer(request: &PipeRequest, library: &GameDatabase) -> PipeResponse {
+fn answer(request: &PipeRequest, library: &GameDatabase, updater: &Updater) -> PipeResponse {
+    let state = || serde_json::to_string(&updater.state()).map_or_else(|e| PipeResponse::error(e.to_string()), PipeResponse::ok);
     match request.command.as_str() {
         "Ping" => PipeResponse::ok("Pong"),
         "GetGameCount" => match library.game_count() {
             Ok(count) => PipeResponse::ok(count.to_string()),
             Err(error) => PipeResponse::error(format!("couldn't read the library: {error}")),
+        },
+        updates::STATUS => state(),
+        updates::DOWNLOAD => {
+            updater.download();
+            state()
+        }
+        updates::INSTALL => match updater.install() {
+            Ok(pid) => PipeResponse::ok(pid.to_string()),
+            Err(error) => PipeResponse::error(error),
         },
         other => PipeResponse::error(format!("unknown command '{other}'")),
     }
@@ -123,9 +138,12 @@ mod tests {
         let library = GameDatabase::open(folder.path().join("games.db")).unwrap();
         library.add_game(&Game::new("A", r"C:\a.exe")).unwrap();
         library.add_game(&Game::new("B", r"C:\b.exe")).unwrap();
-        let ask = |command: &str| answer(&PipeRequest::new(command), &library);
+        let updater = Updater::new(folder.path().join("Updates"));
+        let ask = |command: &str| answer(&PipeRequest::new(command), &library, &updater);
         assert_eq!(ask("Ping"), PipeResponse::ok("Pong"));
         assert_eq!(ask("GetGameCount"), PipeResponse::ok("2"));
+        assert_eq!(ask(updates::STATUS), PipeResponse::ok("\"Idle\""));
+        assert_eq!(ask(updates::INSTALL), PipeResponse::error("no update is ready"));
         assert_eq!(ask("Format"), PipeResponse::error("unknown command 'Format'"));
     }
 }

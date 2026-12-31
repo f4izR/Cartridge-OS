@@ -1,6 +1,7 @@
 //! The launcher window's contents: which screen, panel or dialog is up, and what input does to it.
 
 pub mod background;
+pub mod covers;
 pub mod fonts;
 pub mod header;
 pub mod home;
@@ -9,6 +10,7 @@ pub mod launching;
 pub mod library;
 pub mod logo;
 pub mod modals;
+pub mod music;
 pub mod nav;
 pub mod overlay;
 pub mod recent;
@@ -16,6 +18,8 @@ pub mod saver;
 pub mod settings;
 pub mod splash;
 pub mod toasts;
+pub mod update;
+pub mod voice;
 pub mod widgets;
 
 use crate::input::Action;
@@ -26,9 +30,11 @@ use background::Background;
 use egui::{Context, Pos2, Rect, TextureHandle, TextureId, TextureOptions, Vec2};
 use icons::Icons;
 use modals::{Modal, Outcome};
+use music::MusicPanel;
 use nav::{Dir, Nav};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+use voice::VoicePanel;
 use widgets::Kit;
 
 /// Everything on the main screens is designed for this width and shrinks on smaller windows.
@@ -114,6 +120,7 @@ pub enum Cmd {
     CloseWindow,
     Minimize,
     ExitApp,
+    RestartToUpdate,
     ReturnToLauncher,
     PreviewScreenSaver,
 }
@@ -137,6 +144,7 @@ pub struct State {
     art: HashMap<i64, Artwork>,
     app_icons: HashMap<String, Option<TextureHandle>>,
     playing_icon: Option<(String, Option<TextureHandle>)>,
+    playing_cover: Option<(u64, Option<TextureHandle>)>,
     logo: Option<TextureHandle>,
     background: Background,
     carousel: home::CarouselView,
@@ -166,6 +174,7 @@ impl State {
             art: HashMap::new(),
             app_icons: HashMap::new(),
             playing_icon: None,
+            playing_cover: None,
             logo: None,
             background: Background::default(),
             carousel: home::CarouselView::default(),
@@ -275,6 +284,10 @@ impl State {
             Action::Power => self.modal = Some(Modal::Power),
             Action::ToggleSettings if self.screen == Screen::Settings => self.set_screen(model, self.before_settings),
             Action::ToggleSettings => self.set_screen(model, Screen::Settings),
+            Action::Voice => self.modal = Some(VoicePanel::open(model)),
+            Action::Menu if self.screen == Screen::Home => self.modal = Some(VoicePanel::open(model)),
+            Action::Music => self.modal = Some(MusicPanel::open(model)),
+            Action::ToggleSearch if self.screen == Screen::Home => self.modal = Some(MusicPanel::open(model)),
             Action::ToggleSearch if self.screen == Screen::Library => self.set_search(model, !self.search_open),
             Action::Back if self.screen == Screen::Settings => {
                 stop_typing(ctx);
@@ -318,7 +331,7 @@ impl State {
     }
 
     fn shows_music_row(&self, model: &Model) -> bool {
-        self.screen == Screen::Home && model.now_playing.is_none() && !model.settings.music_apps.is_empty()
+        self.screen == Screen::Home && model.now_playing.is_none() && !model.music_apps().is_empty()
     }
 
     fn select(&mut self, model: &mut Model, id: i64) {
@@ -362,7 +375,7 @@ impl State {
             Dir::Up if model.now_playing.is_some() => model.media.send(MediaCommand::TogglePlayPause),
             Dir::Down if model.now_playing.is_some() => model.media.send(MediaCommand::Next),
             Dir::Up | Dir::Down if self.shows_music_row(model) => {
-                let count = model.settings.music_apps.len();
+                let count = model.music_apps().len();
                 let step = if dir == Dir::Up { count - 1 } else { 1 };
                 // The first press only highlights the row, starting at the app it already marks.
                 if std::mem::replace(&mut self.music_focused, true) {
@@ -426,6 +439,15 @@ impl State {
         self.playing_icon.as_ref()?.1.as_ref().map(TextureHandle::id)
     }
 
+    fn playing_cover(&mut self, ctx: &Context, model: &Model) -> Option<TextureId> {
+        let (version, cover) = &model.now_playing_cover;
+        if self.playing_cover.as_ref().map(|(v, _)| v) != Some(version) {
+            let texture = cover.clone().map(|c| ctx.load_texture("cover", c, TextureOptions::LINEAR));
+            self.playing_cover = Some((*version, texture));
+        }
+        self.playing_cover.as_ref()?.1.as_ref().map(TextureHandle::id)
+    }
+
     // --- Drawing ---
 
     pub fn show(&mut self, ctx: &Context, model: &mut Model) -> Vec<Cmd> {
@@ -466,10 +488,15 @@ impl State {
             header::search_keyboard(self, ctx, layout, model);
         }
 
+        if model.update_prompt && self.modal.is_none() && model.running_title.is_none() {
+            model.update_prompt = false;
+            self.modal = Some(Modal::Update);
+        }
         if let Some(mut modal) = self.modal.take() {
+            let cover = self.playing_cover(ctx, model);
             self.nav.enter(LAYER_MODAL + modal.layer());
             let mut kit = Kit { nav: &mut self.nav, icons: &mut self.icons, theme: model.theme, text: 14.0 };
-            let outcome = modal.show(ctx, &mut kit, model, self.selected_rect, &mut commands);
+            let outcome = modal.show(ctx, &mut kit, model, self.selected_rect, cover, &mut commands);
             match outcome {
                 Outcome::Keep => self.modal = Some(modal),
                 Outcome::Close => {}
