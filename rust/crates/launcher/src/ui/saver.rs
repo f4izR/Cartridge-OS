@@ -191,9 +191,8 @@ impl Saver {
             let cover = id(self.cover.as_ref().and_then(|(_, t)| t.as_ref()));
             let icon = id(self.icon.as_ref().and_then(|(_, t)| t.as_ref()));
             let art = Rect::from_min_size(rect.min + Vec2::splat(12.0 * k), Vec2::splat(80.0 * k));
-            cover_or_icon(painter, cover, icon, playing.is_spotify(), art, 8.0 * k);
-            if playing.is_spotify() {
-                music::spotify_mark(painter, pos2(rect.right() - 24.0 * k, rect.top() + 24.0 * k), 8.0 * k);
+            cover_or_icon(painter, cover, icon, playing.service, art, 8.0 * k);
+            if music::service_mark(painter, playing.service, pos2(rect.right() - 24.0 * k, rect.top() + 24.0 * k), 8.0 * k) {
                 text -= 24.0 * k;
             }
             lines(painter, art.right() + 14.0 * k, text, k, rect.top(), &playing.title, &playing.artist);

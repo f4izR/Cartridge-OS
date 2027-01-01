@@ -68,6 +68,9 @@ fn tabs(state: &mut State, ui: &mut Ui, row: Rect, k: f32, model: &mut Model) {
             state.set_screen(model, screen);
         }
     }
+    if state.screen == Screen::Settings {
+        return; // there they turn the pages of Settings
+    }
     let (previous, next) = (model.label(Action::PreviousTab), model.label(Action::NextTab));
     keycap(ui.painter(), pos2(bar.left() - 12.0 * k - keycap_width(ui.painter(), previous, k), row.center().y), previous, k);
     keycap(ui.painter(), pos2(bar.right() + 12.0 * k, row.center().y), next, k);
@@ -281,44 +284,64 @@ pub fn search_keyboard(state: &mut State, ctx: &egui::Context, layout: Layout, m
 /// What the buttons do here, along the bottom right.
 pub fn hints(state: &State, ui: &Ui, layout: Layout, model: &Model) {
     let (screen, library) = (state.screen, state.screen == Screen::Library);
-    let confirm = if screen == Screen::Settings { "Select" } else { "Play" };
+    let home = screen == Screen::Home;
+    let (details, row) = (home && state.details_open, home && !state.details_open);
+    let confirm = match screen {
+        Screen::Settings => "Select",
+        Screen::Home if details => "Select",
+        Screen::Home if model.library.at_end => "Open",
+        _ if model.running_id.is_some() && model.running_id == model.library.selected => "Resume",
+        _ => "Play",
+    };
     let pad = model.controller_connected();
-    let playing = screen == Screen::Home && model.now_playing.is_some();
+    let playing = row && model.now_playing.is_some();
+    let about = row && model.settings.game_pages_enabled && !model.library.at_end && model.library.selected.is_some();
     let hints = [
-        (state.shows_music_row(model), "▲▼", "Music apps"),
+        (pad && model.running_id.is_some(), model.label(Action::Power), "Back to game"),
+        (row && state.shows_music_row(model), "▲", "Music apps"),
         (playing, "▲", if model.now_playing.as_ref().is_some_and(|p| p.playing) { "Pause" } else { "Resume" }),
-        (playing, "▼", "Next track"),
-        (screen == Screen::Home, model.label(Action::Music), "Music"),
-        (screen == Screen::Home && model.has_discord, model.label(Action::Voice), "Discord"),
+        (playing, model.label(Action::NextTrack), "Next song"),
+        (row, model.label(Action::Music), "Music"),
+        (row && model.has_discord, model.label(Action::Voice), "Discord"),
         (library, model.label(Action::Menu), "Options"),
         (library && pad, model.label(Action::ToggleSearch), "Search"),
-        (screen != Screen::Settings, model.label(Action::Secondary), "Add game"),
+        (library, model.label(Action::Secondary), "Add game"),
+        (about, "▼", "About"),
+        (screen == Screen::Settings && state.nav.on_adjustable(), "◀▶", "Change"),
         (state.can_go_back(model), model.label(Action::Back), "Back"),
         (true, model.label(Action::Confirm), confirm),
     ];
     let k = layout.text;
     let painter = ui.painter();
-    let font = fonts::regular(15.0 * k);
     let mut right = layout.screen.right() - layout.margin;
     let y = layout.hints_y();
     for (_, label, text) in hints.into_iter().rev().filter(|(shown, ..)| *shown) {
-        let text = painter.text(pos2(right, y), Align2::RIGHT_CENTER, text, font.clone(), theme::TEXT_SOFT);
-        let cap = text.left() - 8.0 * k - keycap_width(painter, label, k);
-        keycap(painter, pos2(cap, y), label, k);
-        right = cap - 26.0 * k;
+        right = hint(painter, pos2(right, y), label, text, k) - 24.0 * k;
     }
+}
+
+/// A button and what it does, ending at `right`. Returns where it starts.
+pub fn hint(painter: &Painter, right: egui::Pos2, label: &str, text: &str, k: f32) -> f32 {
+    let text = painter.text(right, Align2::RIGHT_CENTER, text, fonts::regular(15.0 * k), theme::TEXT_SOFT);
+    let cap = text.left() - 8.0 * k - keycap_width(painter, label, k);
+    keycap(painter, pos2(cap, right.y), label, k);
+    cap
+}
+
+pub fn hint_width(painter: &Painter, label: &str, text: &str, k: f32) -> f32 {
+    text_width(painter, text, &fonts::regular(15.0 * k)) + 8.0 * k + keycap_width(painter, label, k)
 }
 
 pub fn text_width(painter: &Painter, text: &str, font: &FontId) -> f32 {
     painter.layout_no_wrap(text.into(), font.clone(), Color32::WHITE).size().x
 }
 
-fn keycap_width(painter: &Painter, label: &str, k: f32) -> f32 {
+pub fn keycap_width(painter: &Painter, label: &str, k: f32) -> f32 {
     (text_width(painter, label, &fonts::semibold(12.0 * k)) + 14.0 * k).max(26.0 * k)
 }
 
 /// A button name in an outline: a circle for a single letter, a pill for longer ones.
-fn keycap(painter: &Painter, left_centre: egui::Pos2, label: &str, k: f32) {
+pub fn keycap(painter: &Painter, left_centre: egui::Pos2, label: &str, k: f32) {
     let rect = Rect::from_min_size(left_centre - vec2(0.0, 13.0 * k), vec2(keycap_width(painter, label, k), 26.0 * k));
     painter.rect(rect, 13.0 * k, theme::SHADE, Stroke::new(1.5_f32 * k, theme::TEXT_SOFT), StrokeKind::Inside);
     painter.text(rect.center(), Align2::CENTER_CENTER, label, fonts::semibold(12.0 * k), theme::TEXT);

@@ -119,9 +119,9 @@ impl Screen {
             splash.show(ctx);
             let painter = ctx.layer_painter(egui::LayerId::background());
             let dots = ".".repeat(1 + ctx.input(|i| i.time / 0.5) as usize % 3);
-            let at = ctx.content_rect().center() + vec2(-58.0, 92.0);
+            let at = ctx.content_rect().center() + vec2(-58.0, 138.0); // clear of the console
             painter.text(at, Align2::LEFT_CENTER, format!("Updating{dots}"), fonts::semibold(18.0), theme::TEXT);
-            painter.text(at + vec2(58.0, 28.0), Align2::CENTER_CENTER, "Your library and settings stay as they are.", fonts::regular(14.0), theme::TEXT_SECONDARY);
+            painter.text(at + vec2(58.0, 25.0), Align2::CENTER_CENTER, "Your library and settings stay as they are.", fonts::regular(14.0), theme::TEXT_SECONDARY);
         });
         if first {
             host.window.set_cursor_visible(false);

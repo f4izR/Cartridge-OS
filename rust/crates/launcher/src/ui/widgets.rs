@@ -1,5 +1,5 @@
 use super::fonts;
-use super::icons::{Icon, Icons};
+use super::icons::Icons;
 use super::nav::Nav;
 use crate::services::theme::{self, Theme};
 use egui::epaint::{Mesh, RectShape, Shadow, Vertex};
@@ -7,6 +7,7 @@ use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Painter, Pos2, Rect, Response, Sense, Shape,
     Stroke, StrokeKind, TextureId, Ui, Vec2,
 };
+use std::time::Instant;
 
 pub const UNIT: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
 
@@ -17,6 +18,28 @@ pub struct Kit<'a> {
     pub theme: Theme,
     /// Font size of buttons, lists and text boxes.
     pub text: f32,
+}
+
+/// Room for a list of values at the right of a settings row.
+const VALUE: f32 = 230.0;
+const ROW_RADIUS: f32 = 14.0;
+
+struct Row {
+    value: Rect,
+    clicked: bool,
+    /// How far it has lit up under the focus or the mouse.
+    lit: f32,
+    /// Where a click landed.
+    pointer: Option<Pos2>,
+}
+
+/// The option `step` further on, going round at both ends.
+fn cycle(selected: Option<usize>, count: usize, step: isize) -> usize {
+    match selected {
+        Some(i) => (i as isize + step).rem_euclid(count as isize) as usize,
+        None if step < 0 => count - 1,
+        None => 0,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,7 +57,8 @@ impl Kit<'_> {
         let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
         self.nav.item(ui, id, rect, false);
         if self.nav.shows_focus(id) {
-            focus_ring(ui.painter(), rect, radius, self.theme.accent);
+            let ring = self.nav.ring(ui.ctx(), id, rect);
+            focus_ring(ui.painter(), ring, radius, self.theme.accent);
         }
         let clicked = response.clicked() || self.nav.confirmed(id);
         if response.clicked() {
@@ -88,80 +112,148 @@ impl Kit<'_> {
         clicked
     }
 
-    /// The label wraps; the whole row toggles.
-    pub fn toggle(&mut self, ui: &mut Ui, text: &str, size: f32, on: &mut bool) -> bool {
-        let id = ui.id().with(("toggle", text));
-        self.toggle_with_id(ui, id, text, size, on)
+    /// A settings row: a name, what it does, and room at the right for its value. The whole row is one button.
+    #[allow(clippy::too_many_arguments)]
+    fn row(&mut self, ui: &mut Ui, id: Id, title: &str, about: &str, value: f32, adjustable: bool, enabled: bool) -> Row {
+        const PADDING: Vec2 = vec2(20.0, 14.0);
+        let width = ui.available_width();
+        let ink = if enabled { theme::TEXT } else { theme::TEXT_MUTED };
+        let wrap = width - value - 2.0 * PADDING.x - 16.0;
+        let title = elided(ui.painter(), title, fonts::semibold(16.0), ink, wrap, 1);
+        let about = (!about.is_empty()).then(|| ui.painter().layout(about.into(), fonts::regular(14.0), theme::TEXT_SECONDARY, wrap));
+        let text = title.size().y + about.as_ref().map_or(0.0, |a| a.size().y + 3.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, (text + 2.0 * PADDING.y).max(58.0).round()), Sense::hover());
+        ui.add_space(8.0);
+        let sense = if enabled { Sense::click() } else { Sense::hover() };
+        let response = ui.interact(rect, id, sense);
+        if enabled {
+            self.nav.item(ui, id, rect, adjustable);
+        }
+        let focused = self.nav.shows_focus(id);
+        let lit = ui.ctx().animate_bool_with_time(id.with("lit"), enabled && (focused || response.hovered()), 0.14);
+        let painter = ui.painter();
+        painter.rect(rect, ROW_RADIUS, theme::CARD, Stroke::new(1.0_f32, theme::HAIRLINE), StrokeKind::Inside);
+        painter.rect_filled(rect, ROW_RADIUS, theme::HAIRLINE.gamma_multiply(lit));
+        if focused {
+            let ring = self.nav.ring(ui.ctx(), id, rect);
+            focus_ring(ui.painter(), ring.shrink(2.0), ROW_RADIUS - 2.0, self.theme.accent);
+        }
+        let mut at = pos2(rect.left() + PADDING.x, rect.center().y - text / 2.0);
+        let height = title.size().y;
+        ui.painter().galley(at, title, ink);
+        at.y += height + 3.0;
+        if let Some(about) = about {
+            ui.painter().galley(at, about, theme::TEXT_SECONDARY);
+        }
+        if response.clicked() {
+            self.nav.focus(id);
+        }
+        let value = Rect::from_min_max(pos2(rect.right() - PADDING.x - value, rect.top()), pos2(rect.right() - PADDING.x, rect.bottom()));
+        let clicked = enabled && (response.clicked() || self.nav.confirmed(id));
+        Row { value, clicked, lit, pointer: response.interact_pointer_pos().filter(|_| response.clicked()) }
     }
 
-    pub fn toggle_with_id(&mut self, ui: &mut Ui, id: Id, text: &str, size: f32, on: &mut bool) -> bool {
-        let wrap = (ui.available_width() - 56.0).max(40.0);
-        let galley = ui.painter().layout(text.into(), fonts::regular(size), theme::TEXT_SECONDARY, wrap);
-        let height = galley.size().y.max(22.0);
-        let (rect, _) = ui.allocate_exact_size(vec2(54.0 + galley.size().x, height), Sense::hover());
-        let (response, clicked) = self.interact(ui, id, rect.expand2(vec2(4.0, 3.0)), 8.0);
-        if clicked {
-            *on = !*on;
+    /// Off and On. Left and Right pick one, Confirm or a click flips it. True when it changed.
+    pub fn switch_row(&mut self, ui: &mut Ui, title: &str, about: &str, on: &mut bool) -> bool {
+        let id = ui.id().with(("switch", title));
+        self.switch_row_with_id(ui, id, title, about, on)
+    }
+
+    pub fn switch_row_with_id(&mut self, ui: &mut Ui, id: Id, title: &str, about: &str, on: &mut bool) -> bool {
+        let row = self.row(ui, id, title, about, 90.0, true, true);
+        let before = *on;
+        match self.nav.adjustment(id) {
+            turn if turn != 0.0 => *on = turn > 0.0,
+            _ if row.clicked => *on = !*on,
+            _ => {}
         }
-        let track = Rect::from_min_size(pos2(rect.left(), rect.center().y - 11.0), vec2(44.0, 22.0));
-        self.switch(ui, id, track, *on, response.hovered());
-        ui.painter().galley(pos2(track.right() + 10.0, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT_SECONDARY);
-        clicked
+        let track = Rect::from_center_size(row.value.right_center() - vec2(22.0, 0.0), vec2(44.0, 22.0));
+        self.switch(ui, id, track, *on, row.lit > 0.5);
+        let (text, color) = if *on { ("On", theme::TEXT) } else { ("Off", theme::TEXT_MUTED) };
+        ui.painter().text(track.left_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, text, fonts::semibold(15.0), color);
+        *on != before
+    }
+
+    /// One of several options, changed in place with Left and Right as in a console game's settings.
+    /// Returns the new one.
+    pub fn choice_row(&mut self, ui: &mut Ui, title: &str, about: &str, options: &[String], selected: Option<usize>) -> Option<usize> {
+        const SLIDE: f32 = 0.18;
+        let id = ui.id().with(("choice", title));
+        let row = self.row(ui, id, title, about, VALUE, true, !options.is_empty());
+        let (left, right) = (row.value.left() + 10.0, row.value.right() - 10.0);
+        // A click on the left arrow goes back, anywhere else on.
+        let back = row.pointer.is_some_and(|p| (p.x - left).abs() < 24.0);
+        let step = match self.nav.adjustment(id) as isize {
+            0 if row.clicked => if back { -1 } else { 1 },
+            turn => turn,
+        };
+        let picked = (step != 0 && !options.is_empty()).then(|| cycle(selected, options.len(), step)).filter(|&i| Some(i) != selected);
+        let now = ui.input(|i| i.time);
+        if picked.is_some() {
+            ui.data_mut(|d| d.insert_temp(id, (now, step.signum() as f32)));
+        }
+        let (since, direction) = ui.data(|d| d.get_temp::<(f64, f32)>(id)).unwrap_or((f64::MIN, 0.0));
+        let moved = ease_out_cubic((now - since) as f32 / SLIDE);
+        if moved < 1.0 {
+            ui.ctx().request_repaint();
+        }
+
+        let shown = picked.or(selected);
+        let middle = row.value.center() - vec2(0.0, if options.len() > 1 { 5.0 } else { 0.0 });
+        let mut text = ui.painter().with_clip_rect(row.value.shrink2(vec2(24.0, 0.0)));
+        text.multiply_opacity(moved);
+        let label = shown.and_then(|i| options.get(i)).map_or("", String::as_str);
+        let at = middle + vec2(18.0 * direction * (1.0 - moved), 0.0);
+        text_elided(&text, at, Align2::CENTER_CENTER, label, fonts::semibold(15.0), theme::TEXT, row.value.width() - 56.0);
+        if options.len() > 1 {
+            for (x, glyph, towards) in [(left, "\u{E76B}", -1.0), (right, "\u{E76C}", 1.0)] {
+                let nudge = if direction == towards { 4.0 * direction * (1.0 - moved) } else { 0.0 };
+                let color = lerp_color(theme::TEXT_MUTED, theme::TEXT, row.lit);
+                ui.painter().text(pos2(x + nudge, middle.y), Align2::CENTER_CENTER, glyph, fonts::icon(13.0), color);
+            }
+            // Which one of how many.
+            let gap = (100.0 / options.len() as f32).min(10.0);
+            for i in 0..options.len() {
+                let dot = pos2(middle.x + (i as f32 - (options.len() - 1) as f32 / 2.0) * gap, middle.y + 17.0);
+                let on = ui.ctx().animate_bool_with_time(id.with(("dot", i)), shown == Some(i), 0.14);
+                ui.painter().circle_filled(dot, 2.0 + 0.8 * on, lerp_color(theme::TEXT_MUTED, self.theme.accent, on));
+            }
+        }
+        picked
+    }
+
+    /// Something to do, with a short text before the arrow.
+    pub fn action_row(&mut self, ui: &mut Ui, title: &str, about: &str, value: &str, enabled: bool) -> bool {
+        let id = ui.id().with(("action", title));
+        self.action_row_with_id(ui, id, title, about, value, enabled).1
+    }
+
+    /// Also tells where the value goes, for rows that draw their own.
+    pub fn action_row_with_id(&mut self, ui: &mut Ui, id: Id, title: &str, about: &str, value: &str, enabled: bool) -> (Rect, bool) {
+        let text = elided(ui.painter(), value, fonts::semibold(15.0), theme::TEXT_SECONDARY, VALUE - 30.0, 1);
+        let room = if value.is_empty() { 150.0 } else { text.size().x + 30.0 };
+        let row = self.row(ui, id, title, about, room, false, enabled);
+        let color = if enabled { lerp_color(theme::TEXT_MUTED, theme::TEXT, row.lit) } else { theme::TEXT_MUTED };
+        let arrow = row.value.right_center() - vec2(6.0 - 3.0 * row.lit, 0.0);
+        if enabled {
+            ui.painter().text(arrow, Align2::CENTER_CENTER, "\u{E76C}", fonts::icon(13.0), color);
+        }
+        let at = Align2::RIGHT_CENTER.anchor_size(arrow - vec2(18.0, 0.0), text.size());
+        ui.painter().galley(at.min, text, theme::TEXT_SECONDARY);
+        (row.value, row.clicked)
     }
 
     fn switch(&self, ui: &Ui, id: Id, track: Rect, on: bool, hovered: bool) {
         let accent = self.theme.accent;
-        let t = ui.ctx().animate_bool_with_time(id.with("knob"), on, 0.12);
-        let fill = if on { theme::mix(theme::SURFACE, accent, 0.25) } else { theme::HOVER };
-        let border = if on || hovered { accent } else { theme::TEXT_MUTED };
+        let t = ui.ctx().animate_bool_with_time(id.with("knob"), on, 0.14);
+        let border = if hovered && !on { theme::TEXT_SECONDARY } else { lerp_color(theme::TEXT_MUTED, accent, t) };
         let painter = ui.painter();
-        painter.rect(track, 11.0, fill, Stroke::new(1.5_f32, border), StrokeKind::Inside);
+        painter.rect(track, 11.0, lerp_color(theme::HOVER, theme::mix(theme::SURFACE, accent, 0.25), t), Stroke::new(1.5_f32, border), StrokeKind::Inside);
         let knob = pos2(track.left() + 11.0 + 22.0 * t, track.center().y);
         if on {
             glow(painter, knob, 8.0, accent);
         }
-        painter.circle_filled(knob, 8.0, if on { accent } else { theme::TEXT_SECONDARY });
-    }
-
-    /// A drop-down list. It opens in place, pushing the rest down, so the D-pad can walk through it.
-    /// Returns the index picked.
-    pub fn combo(&mut self, ui: &mut Ui, salt: &str, options: &[String], selected: Option<usize>, width: f32) -> Option<usize> {
-        let id = ui.id().with(("combo", salt));
-        let (rect, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
-        let (_, clicked) = self.interact(ui, id, rect, 8.0);
-        let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-        if clicked {
-            open = !open;
-        }
-        let painter = ui.painter();
-        painter.rect(rect, 8.0, theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-        let label = selected.and_then(|i| options.get(i)).map_or("", String::as_str);
-        text_elided(painter, rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, label, fonts::regular(self.text), theme::TEXT, width - 40.0);
-        let arrow = Rect::from_center_size(rect.right_center() - vec2(16.0, 0.0), vec2(8.0, 5.0));
-        self.icons.paint(painter, Icon::DropDown, arrow, theme::TEXT_SECONDARY);
-
-        let mut picked = None;
-        if open {
-            ui.add_space(4.0);
-            let list = Rect::from_min_size(ui.cursor().min, vec2(width, options.len() as f32 * 34.0 + 8.0));
-            ui.allocate_rect(list, Sense::hover());
-            ui.painter().rect(list, 8.0, theme::RAISED, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
-            for (i, option) in options.iter().enumerate() {
-                let row = Rect::from_min_size(list.min + vec2(4.0, 4.0 + i as f32 * 34.0), vec2(width - 8.0, 34.0)).shrink2(vec2(0.0, 1.0));
-                let (response, clicked) = self.interact(ui, id.with(i), row, 5.0);
-                if response.hovered() || selected == Some(i) {
-                    ui.painter().rect_filled(row, 5.0, theme::HOVER);
-                }
-                text_elided(ui.painter(), row.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, option, fonts::regular(self.text), theme::TEXT, row.width() - 20.0);
-                if clicked {
-                    picked = Some(i);
-                    open = false;
-                    self.nav.focus(id);
-                }
-            }
-        }
-        ui.data_mut(|d| d.insert_temp(id, open));
-        picked.filter(|_| picked != selected)
+        painter.circle_filled(knob, 8.0, lerp_color(theme::TEXT_SECONDARY, accent, t));
     }
 
     pub fn slider(&mut self, ui: &mut Ui, salt: &str, value: &mut f64, range: std::ops::RangeInclusive<f64>, step: f64, width: f32) -> bool {
@@ -170,7 +262,8 @@ impl Kit<'_> {
         let response = ui.interact(rect, id, Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
         self.nav.item(ui, id, rect, true);
         if self.nav.shows_focus(id) {
-            focus_ring(ui.painter(), rect, 8.0, self.theme.accent);
+            let ring = self.nav.ring(ui.ctx(), id, rect);
+            focus_ring(ui.painter(), ring, 8.0, self.theme.accent);
         }
         let (min, max) = (*range.start(), *range.end());
         let before = *value;
@@ -216,10 +309,79 @@ impl Kit<'_> {
         let border = if response.has_focus() { self.theme.accent } else { theme::BORDER };
         ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, border), StrokeKind::Inside);
         if self.nav.shows_focus(id) {
-            focus_ring(ui.painter(), rect, 8.0, self.theme.accent);
+            let ring = self.nav.ring(ui.ctx(), id, rect);
+            focus_ring(ui.painter(), ring, 8.0, self.theme.accent);
         }
         response
     }
+}
+
+/// Play turning into Pause and back, as one shape. `t` is 0 for Play, 1 for Pause.
+fn play_pause(painter: &Painter, rect: Rect, t: f32, color: Color32) {
+    // Each half of the triangle becomes one of the bars. They overlap a little so no seam shows.
+    const PLAY: [[(f32, f32); 4]; 2] = [
+        [(0.0, 0.0), (6.3, 3.675), (6.3, 10.325), (0.0, 14.0)],
+        [(5.9, 3.44), (12.0, 7.0), (12.0, 7.0), (5.9, 10.56)],
+    ];
+    const PAUSE: [[(f32, f32); 4]; 2] =
+        [[(1.0, 0.0), (4.5, 0.0), (4.5, 14.0), (1.0, 14.0)], [(7.5, 0.0), (11.0, 0.0), (11.0, 14.0), (7.5, 14.0)]];
+    let scale = rect.height() / 14.0;
+    // A triangle looks off-centre unless it is nudged right.
+    let corner = rect.center() - vec2(6.0, 7.0) * scale + vec2(1.3 * scale * (1.0 - t), 0.0);
+    if t <= 0.0 {
+        let arrow = [(0.0, 0.0), (12.0, 7.0), (0.0, 14.0)].map(|(x, y)| corner + vec2(x, y) * scale);
+        painter.add(Shape::convex_polygon(arrow.to_vec(), color, Stroke::NONE));
+        return;
+    }
+    for (play, pause) in PLAY.iter().zip(PAUSE) {
+        let points = play.iter().zip(pause).map(|(a, b)| corner + vec2(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t) * scale);
+        painter.add(Shape::convex_polygon(points.collect(), color, Stroke::NONE));
+    }
+}
+
+/// The round play button. Its picture changes shape, and a ring runs outwards when it starts playing.
+pub fn play_button(painter: &Painter, response: &Response, radius: f32, playing: bool, fill: Color32, ink: Color32) {
+    let ctx = painter.ctx();
+    let t = ctx.animate_bool_with_time_and_easing(response.id.with("playing"), playing, 0.24, egui::emath::easing::cubic_in_out);
+    let pressed = ctx.animate_bool_with_time(response.id.with("pressed"), response.is_pointer_button_down_on(), 0.08);
+    let centre = response.rect.center();
+    let changing = 4.0 * t * (1.0 - t);
+    let way = if playing { t } else { 1.0 - t };
+    if changing > 0.0 {
+        painter.circle_stroke(centre, radius * (1.0 + 0.45 * way), Stroke::new(2.0_f32, fill.gamma_multiply(1.0 - way)));
+    }
+    painter.circle_filled(centre, radius * (1.0 - 0.1 * pressed + 0.07 * changing), fill);
+    play_pause(painter, Rect::from_center_size(centre, Vec2::splat(radius * 0.7)), t, ink);
+}
+
+/// How far a skip button's arrow jumps its way after a skip, for a moment.
+pub fn skip_nudge(ctx: &egui::Context, skipped: Option<(Instant, bool)>, forward: bool) -> f32 {
+    const LENGTH: f32 = 0.28;
+    let Some((at, way)) = skipped else { return 0.0 };
+    let t = at.elapsed().as_secs_f32() / LENGTH;
+    if t >= 1.0 || way != forward {
+        return 0.0;
+    }
+    ctx.request_repaint();
+    (t * std::f32::consts::PI).sin() * if forward { 1.0 } else { -1.0 }
+}
+
+/// Fades what follows in `ui` in, and lets it rise the last bit to its place.
+pub fn appear(ui: &mut Ui, since: Instant, length: f32) {
+    let t = ease_out_cubic(since.elapsed().as_secs_f32() / length);
+    if t < 1.0 {
+        ui.multiply_opacity(t);
+        ui.add_space(10.0 * (1.0 - t));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Three quarters of a circle going round, while something is on its way.
+pub fn spinner(painter: &Painter, centre: Pos2, radius: f32, color: Color32) {
+    let turn = painter.ctx().input(|i| i.time) as f32 * 4.5;
+    let points = (0..=24).map(|i| centre + Vec2::angled(turn + i as f32 / 24.0 * 4.4) * radius).collect();
+    painter.line(points, Stroke::new((radius * 0.16).max(1.5), color));
+    painter.ctx().request_repaint();
 }
 
 pub fn focus_ring(painter: &Painter, rect: Rect, radius: f32, accent: Color32) {
@@ -273,10 +435,16 @@ pub fn text_elided(painter: &Painter, at: Pos2, align: Align2, text: &str, font:
 
 /// Wraps to at most `rows` lines, ending in an ellipsis if there is more.
 pub fn elided(painter: &Painter, text: &str, font: FontId, color: Color32, max_width: f32, rows: usize) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple(text.into(), font, color, max_width.max(1.0));
+    let mut job = egui::text::LayoutJob::simple(drawable(text).into_owned(), font, color, max_width.max(1.0));
     job.wrap.max_rows = rows;
     job.wrap.break_anywhere = rows == 1;
     painter.layout_job(job)
+}
+
+/// Without the invisible characters that shade or join emoji. Here they would show as little boxes.
+pub fn drawable(text: &str) -> std::borrow::Cow<'_, str> {
+    let joins = |c: char| matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}');
+    if text.contains(joins) { text.replace(joins, "").into() } else { text.into() }
 }
 
 /// A texture clipped to rounded corners. `cover` fills the rect and crops what sticks out; otherwise the
@@ -356,6 +524,18 @@ pub fn ease_out_cubic(t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emoji_lose_what_cannot_be_drawn() {
+        assert_eq!(drawable("\u{1F977}\u{1F3FF} mix \u{2764}\u{FE0F}"), "\u{1F977} mix \u{2764}");
+        assert!(matches!(drawable("plain"), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn options_go_round() {
+        assert_eq!([cycle(Some(0), 3, -1), cycle(Some(2), 3, 1), cycle(Some(0), 3, 1)], [2, 0, 1]);
+        assert_eq!([cycle(None, 3, 1), cycle(None, 3, -1)], [0, 2]);
+    }
 
     #[test]
     fn covers_without_distortion() {

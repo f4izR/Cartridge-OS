@@ -1,6 +1,6 @@
 # Cartridge OS Terms of Service
 
-Last updated: 31 December 2026
+Last updated: 1 January 2027
 
 These terms are between you and the developer of [f4izR/Cartridge-OS](https://github.com/f4izR/Cartridge-OS) ("we"). By using Cartridge OS, you agree to them. If you don't agree, please don't use the app.
 
@@ -21,9 +21,19 @@ These terms don't give you ownership of the app or the right to redistribute its
 
 ## Other services
 
-Cartridge OS works with services made by others, including Discord, Spotify, Steam, SteamGridDB and TheGamesDB. Your use of them is covered by their own terms, and you are responsible for your accounts there. They may change or stop working with Cartridge OS at any time.
+Cartridge OS works with services made by others, including Discord, Spotify, Steam, YouTube, Wikipedia, SteamGridDB and TheGamesDB. Your use of them is covered by their own terms, and you are responsible for your accounts there. They may change or stop working with Cartridge OS at any time.
 
 Cartridge OS is an independent project. It is not made, sponsored or endorsed by any of these companies. Names, logos and game artwork belong to their owners.
+
+## Game pages
+
+Descriptions, announcements, screenshots and trailers on a game's page come from Steam and belong to the game's developer or publisher. They are shown so that you can learn about games you have, as Steam's own pages do. We don't write or check them, and they may be wrong, out of date, or not suitable for every age. Descriptions from Wikipedia are available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). You can turn game pages off in Settings.
+
+Achievements are read from the Steam app on your PC. Steam decides what counts.
+
+## YouTube Music
+
+Playlists and songs play on YouTube Music itself, in your browser or its app, under [YouTube's Terms](https://www.youtube.com/t/terms) and with your own account there. Cartridge OS doesn't download music or remove ads.
 
 ## Discord voice
 

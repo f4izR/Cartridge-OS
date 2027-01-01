@@ -4,8 +4,13 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Shell::{
+    SHQueryUserNotificationState, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    BringWindowToTop, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible,
     SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE,
 };
 
@@ -22,6 +27,32 @@ pub fn foreground_is_ours() -> bool {
     }
 }
 
+/// Whether a game, film or presentation fills the screen, or Windows is locked.
+pub fn is_busy_fullscreen() -> bool {
+    let state = unsafe { SHQueryUserNotificationState() };
+    matches!(state, Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE | QUNS_NOT_PRESENT))
+}
+
+/// Brings a window of ours to the front even while another program has the keyboard. Windows only allows that
+/// to whoever the keyboard belongs to, so for a moment the two share it.
+pub fn take_foreground(hwnd: HWND) {
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground == hwnd {
+            return;
+        }
+        let (own, other) = (GetCurrentThreadId(), GetWindowThreadProcessId(foreground, None));
+        // Sharing with a program that hangs would hang this one too.
+        let attached = other != 0 && other != own && !IsHungAppWindow(foreground).as_bool() && AttachThreadInput(own, other, true).as_bool();
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        if attached {
+            let _ = AttachThreadInput(own, other, false);
+        }
+    }
+}
+
 /// Bounds in physical pixels of the monitor showing the foreground window.
 pub fn foreground_monitor() -> RECT {
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -30,6 +61,28 @@ pub fn foreground_monitor() -> RECT {
         let _ = GetMonitorInfoW(monitor, &mut info);
     }
     info.rcMonitor
+}
+
+/// Titles of the browser windows that are open. Each is named after its current tab.
+pub fn browser_titles() -> Vec<String> {
+    unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd).as_bool() {
+            let mut buffer = [0u16; 256];
+            let class = GetClassNameW(hwnd, &mut buffer) as usize;
+            let class = String::from_utf16_lossy(&buffer[..class]);
+            if class == "Chrome_WidgetWin_1" || class == "MozillaWindowClass" {
+                let length = GetWindowTextW(hwnd, &mut buffer) as usize;
+                (*(out.0 as *mut Vec<String>)).push(String::from_utf16_lossy(&buffer[..length]));
+            }
+        }
+        true.into()
+    }
+    let mut titles: Vec<String> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut titles as *mut _ as isize));
+    }
+    titles.retain(|t| !t.is_empty());
+    titles
 }
 
 /// The first visible, unowned top-level window belonging to any of `pids`, tried in order.

@@ -81,7 +81,14 @@ fn open(stream: &mut Option<OutputStream>) -> Option<&OutputStream> {
 fn decode_clip(name: &str) -> Option<SamplesBuffer> {
     let decoder = Decoder::try_from(File::open(asset(name)).ok()?).ok()?;
     let (channels, rate) = (decoder.channels(), decoder.sample_rate());
-    Some(SamplesBuffer::new(channels, rate, decoder.collect::<Vec<f32>>()))
+    let mut samples: Vec<f32> = decoder.collect();
+    if name.starts_with("Sounds/") {
+        // Some of these start with a fifth of a second of silence. They have to answer a press at once, and
+        // the next press would cut them off before they were heard.
+        let quiet = samples.iter().position(|s| s.abs() > 0.004).unwrap_or(0);
+        samples.drain(..quiet - quiet % channels as usize);
+    }
+    Some(SamplesBuffer::new(channels, rate, samples))
 }
 
 /// Every bundled clip exists and decodes to something audible. Needs no audio device.
@@ -96,5 +103,13 @@ mod tests {
     #[test]
     fn bundled_clips_decode() {
         assert!(super::clips_are_valid());
+    }
+
+    #[test]
+    fn interface_sounds_start_at_once() {
+        for name in super::CLIPS.into_iter().filter(|n| n.starts_with("Sounds/")) {
+            let clip = super::decode_clip(name).unwrap();
+            assert!(clip.take(200).any(|sample| sample.abs() > 0.004), "{name}");
+        }
     }
 }

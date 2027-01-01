@@ -1,6 +1,7 @@
 //! Voice channels in the Discord app that is already running: which servers and channels there are, who is
 //! in them, joining, leaving and muting. Discord does all the talking itself; this only tells it what to do,
-//! over the same local pipe as Rich Presence. Nothing connects until the panel is first opened.
+//! over the same local pipe as Rich Presence. Nothing connects until the user has allowed it from the panel
+//! once. From then on it stays connected, so that Home can show the call they are in.
 
 use super::discord::{open_pipe, receive_frame, send, CLIENT_ID};
 use super::secrets::{self, challenge, random_text};
@@ -34,6 +35,8 @@ const POLL: Duration = Duration::from_millis(100);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 const PERMISSION_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// How often to see whether Discord is running by now.
+const RECONNECT: Duration = Duration::from_secs(15);
 
 static HTTP: LazyLock<Agent> = LazyLock::new(|| http_agent(Duration::from_secs(15)));
 
@@ -285,15 +288,22 @@ struct Worker {
 
 impl Worker {
     fn run(mut self) {
+        let mut wait = Duration::ZERO;
         loop {
-            // Without a connection there is nothing to do until someone asks.
+            // Without a connection or a permission there is nothing to do until someone asks.
             let request = if self.pipe.is_some() {
                 self.requests.recv_timeout(POLL)
+            } else if secrets::is_saved(SAVED) {
+                self.requests.recv_timeout(std::mem::replace(&mut wait, RECONNECT))
             } else {
                 self.requests.recv().map_err(|_| RecvTimeoutError::Disconnected)
             };
             let result = match request {
                 Ok(request) => self.handle(request),
+                Err(RecvTimeoutError::Timeout) if self.pipe.is_none() => {
+                    self.connect_quietly();
+                    Ok(())
+                }
                 Err(RecvTimeoutError::Timeout) => Ok(()),
                 Err(RecvTimeoutError::Disconnected) => return,
             };
@@ -382,6 +392,14 @@ impl Worker {
                 Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_secs(1)),
                 Err(error) => return Err(error),
             }
+        }
+    }
+
+    /// Nobody asked, so there is nobody to tell when it doesn't work.
+    fn connect_quietly(&mut self) {
+        if self.connect().is_err() {
+            (self.pipe, self.ready, self.call) = (None, false, None);
+            self.show(|voice| *voice = Voice { status: Status::NotRunning, ..Default::default() });
         }
     }
 

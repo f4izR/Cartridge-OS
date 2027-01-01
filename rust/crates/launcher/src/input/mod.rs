@@ -28,6 +28,12 @@ pub enum Action {
     Voice,
     PreviousTab,
     NextTab,
+    /// The triggers on Home: to either end of the row.
+    First,
+    Last,
+    /// The right stick on Home.
+    PreviousTrack,
+    NextTrack,
     /// The Guide/PS button: overlay while a game runs, Power menu otherwise.
     Power,
     /// Both triggers together: freezes the stick-driven cursor.

@@ -28,6 +28,7 @@ pub enum PadEvent {
     /// Right stick past its deadzone, sent on every poll. -1..1, +y up.
     RightStick(f32, f32),
     RightTrigger(bool),
+    LeftTrigger(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -106,6 +107,7 @@ struct Translator {
     previous: Buttons,
     repeat_at: [Option<Instant>; 4],
     trigger_down: bool,
+    left_down: bool,
     /// Set by the LT+RT combo until both triggers are fully released, so the combo never clicks.
     suppress_click: bool,
 }
@@ -158,6 +160,11 @@ impl Translator {
             self.suppress_click = false;
         }
         self.set_trigger(state.right_trigger > CLICK_THRESHOLD && !self.suppress_click, emit);
+        let left = state.left_trigger > CLICK_THRESHOLD && !self.suppress_click;
+        if left != self.left_down {
+            self.left_down = left;
+            emit(PadEvent::LeftTrigger(left));
+        }
     }
 
     fn disconnect(&mut self, emit: &mut impl FnMut(PadEvent)) {
@@ -304,6 +311,8 @@ mod tests {
         assert_eq!(run(&mut t, triggers(0, 200), now), [], "still suppressed until both are released");
         assert_eq!(run(&mut t, triggers(0, 0), now), []);
         assert_eq!(run(&mut t, triggers(0, 200), now), [PadEvent::RightTrigger(true)]);
+        assert_eq!(run(&mut t, triggers(200, 0), now), [PadEvent::RightTrigger(false), PadEvent::LeftTrigger(true)]);
+        assert_eq!(run(&mut t, triggers(0, 200), now), [PadEvent::RightTrigger(true), PadEvent::LeftTrigger(false)]);
         let mut events = Vec::new();
         t.disconnect(&mut |e| events.push(e));
         assert_eq!(events, [PadEvent::RightTrigger(false)]);

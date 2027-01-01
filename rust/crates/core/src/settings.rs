@@ -19,12 +19,26 @@ pub struct AppSettings {
     pub screen_saver_inactivity_minutes: u32,
     /// Off: the launcher closes again when Windows starts it at sign-in.
     pub start_with_windows: bool,
+    /// The controller's Guide or PS button opens the launcher from the desktop.
+    pub home_button_opens: bool,
+    /// Descriptions, updates, pictures and trailers for the selected game, from the web.
+    pub game_pages_enabled: bool,
+    /// The welcome tour was seen, or this is a file from before there was one.
+    #[serde(default = "yes")]
+    pub tour_done: bool,
     pub steam_grid_db_api_key_override: Option<String>,
     pub the_games_db_api_key_override: Option<String>,
     pub music_apps: Vec<MusicAppEntry>,
+    /// Playlists for the music panel, added by their links.
+    #[serde(rename = "YouTubePlaylists")]
+    pub youtube_playlists: Vec<SavedPlaylist>,
     /// Whether the switch from the old blue default to pink has been made. Files from before it lack this.
     #[serde(default)]
     pub pink_default_applied: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +46,14 @@ pub struct AppSettings {
 pub struct MusicAppEntry {
     pub name: String,
     pub executable_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SavedPlaylist {
+    pub id: String,
+    pub title: String,
+    pub image: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -50,9 +72,13 @@ impl Default for AppSettings {
             screen_saver_enabled: true,
             screen_saver_inactivity_minutes: 1,
             start_with_windows: true,
+            home_button_opens: true,
+            game_pages_enabled: true,
+            tour_done: false,
             steam_grid_db_api_key_override: None,
             the_games_db_api_key_override: None,
             music_apps: Vec::new(),
+            youtube_playlists: Vec::new(),
             pink_default_applied: true,
         }
     }
@@ -118,6 +144,7 @@ mod tests {
         assert_eq!(s.scan_directories, ["C:\\Games"]);
         assert_eq!(s.screen_saver_inactivity_minutes, 10);
         assert!(s.start_with_windows, "starts with Windows as before");
+        assert!(s.tour_done && !AppSettings::default().tour_done, "only new users get the tour");
         assert_eq!(s.steam_grid_db_api_key_override.as_deref(), Some("abc"));
         assert_eq!(s.music_apps[0].name, "Spotify");
         assert!(s.navigation_sound_enabled, "absent properties keep their defaults");

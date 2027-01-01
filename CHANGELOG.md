@@ -21,6 +21,43 @@ here.
 
 ## [Unreleased]
 
+### Added
+- A page about every game: press Down on Home. Your Steam achievements, the developer's latest updates, screenshots, and
+  trailers that play inside Cartridge OS. Works for games from other stores too. Can be turned off in Settings.
+- A welcome tour for new users. Take it any time in Settings, under General.
+- Home says which game is running, and the controller and keyboard work in Cartridge OS while it does. Starting another
+  game asks whether to close the first.
+- The Xbox or PS button opens Cartridge OS from the desktop, and goes back to the running game. Can be turned off.
+- LT and RT (Home and End) jump to the first and last game. The right stick left and right (P and N) skips songs.
+- The songs of a YouTube Music playlist are listed in the music panel, to start from any of them.
+- Home shows the Discord call you're in, above the music player: who is there and who is talking, with buttons to
+  mute, deafen and leave.
+- YouTube Music: it gets its own icon and name, and playlists you add by their link play from the music panel.
+- While a music app opens, Home says so instead of offering to open it again.
+- Settings has a Music page, with everything for connecting Spotify and YouTube Music.
+- Sounds when moving through Settings, menus and panels.
+
+### Changed
+- The row of games on Home has two ends instead of going round, with the way to all games after the last one.
+- LB and RB no longer go to Settings. In Settings they turn its pages.
+- Switching between Spotify and YouTube Music in the music panel switches the player too. Playing one pauses the other.
+- Shut Down in the power menu is red.
+- Uses about a fifth less memory and hardly any while minimized, however many games you have. Pages that stand still use
+  almost no processor time, and saved pictures take about a third of the disk space.
+- Settings work like on a console: change a value in its row with left and right. Back goes to the list of pages
+  first, then leaves.
+- A new power menu.
+- Panels, menus, the player and the highlight are animated. Play and pause show at once.
+- Other players and browsers show their own name and icon. If Spotify is paused while something else plays, that
+  is what you see.
+
+### Fixed
+- After going back to Cartridge OS from a game's overlay, the game kept the keyboard and controller.
+- The "Updating" screen had no logo on most PCs.
+- Some emoji in names showed as little boxes.
+- The move and page sounds came late, and were cut off when pressing quickly.
+- Discord showed the old logo beside your activity.
+
 ## [1.4.0] - 2027-01-01
 
 ### Added

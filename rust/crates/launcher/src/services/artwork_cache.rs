@@ -7,6 +7,9 @@ use md5::{Digest, Md5};
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// JPEG takes a fraction of what PNG does for the same picture.
+const CACHED: &str = "jpg";
+const QUALITY: u8 = 92;
 pub const TILE_WIDTH: u32 = 440;
 pub const FULLSCREEN_WIDTH: u32 = 1920;
 
@@ -18,7 +21,7 @@ pub fn load(path: &Path, width: u32) -> Option<ColorImage> {
 /// The smallest copy of `path` that still covers `width` x `height` without distortion, keeping
 /// its aspect ratio. Never enlarged.
 pub fn load_covering(path: &Path, width: u32, height: u32) -> Option<ColorImage> {
-    let cached = paths::artwork_cache().join(format!("{}_{width}x{height}.png", key(path)));
+    let cached = paths::artwork_cache().join(format!("{}_{width}x{height}.{CACHED}", key(path)));
     load_cached(path, &cached, |w, h| {
         let scale = (width as f64 / w as f64).max(height as f64 / h as f64);
         (scale < 1.0).then(|| ((w as f64 * scale).ceil() as u32, (h as f64 * scale).ceil() as u32))
@@ -45,7 +48,10 @@ fn load_cached(path: &Path, cached: &Path, wanted: impl FnOnce(u32, u32) -> Opti
         return Some(image.into_rgba8());
     };
     let small = image.resize_exact(width, height, FilterType::CatmullRom).into_rgba8();
-    let _ = save(&small, cached);
+    // JPEG has no transparency. The few pictures that do are resized each time.
+    if small.pixels().all(|p| p.0[3] == 255) {
+        let _ = save(&small, cached);
+    }
     Some(small)
 }
 
@@ -62,7 +68,9 @@ fn save(image: &RgbaImage, path: &Path) -> io::Result<()> {
     std::fs::create_dir_all(paths::artwork_cache())?;
     // Two threads may resize the same picture at once.
     let temp = path.with_extension(format!("{}.tmp", random_name()));
-    image.save_with_format(&temp, image::ImageFormat::Png).map_err(io::Error::other)?;
+    let file = io::BufWriter::new(std::fs::File::create(&temp)?);
+    let rgb = DynamicImage::ImageRgba8(image.clone()).into_rgb8();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(file, QUALITY).encode_image(&rgb).map_err(io::Error::other)?;
     std::fs::rename(&temp, path)
 }
 
@@ -89,7 +97,7 @@ fn key(path: &Path) -> String {
 }
 
 fn cached_path(path: &Path, width: u32) -> PathBuf {
-    paths::artwork_cache().join(format!("{}_{width}.png", key(path)))
+    paths::artwork_cache().join(format!("{}_{width}.{CACHED}", key(path)))
 }
 
 /// Deletes every resized copy of `path`, and `path` itself if it is a copy the app made.
@@ -142,9 +150,34 @@ pub fn square(bytes: &[u8], size: u32) -> Option<ColorImage> {
     Some(to_color_image(square.into_rgba8()))
 }
 
+/// Deletes resized copies of pictures no game uses any more, and those from when they were saved as PNG.
+/// Everything else in the folder is left alone.
+pub fn tidy(used: &[String]) {
+    let keys: std::collections::HashSet<String> = used.iter().map(|path| key(path.as_ref())).collect();
+    for entry in std::fs::read_dir(paths::artwork_cache()).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some((made_from, size)) = name.split_once('_') else { continue };
+        let is_ours = made_from.len() == 32
+            && made_from.bytes().all(|b| b.is_ascii_hexdigit())
+            && size.starts_with(|c: char| c.is_ascii_digit());
+        let old = size.ends_with(".png") || size.ends_with(".tmp");
+        if is_ours && (old || !keys.contains(made_from)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// At most `width` pixels wide, in its own shape.
+pub fn shrink(bytes: &[u8], width: u32) -> Option<ColorImage> {
+    let image = image::load_from_memory(bytes).ok()?;
+    let image = if image.width() > width { image.resize(width, u32::MAX, FilterType::Triangle) } else { image };
+    Some(to_color_image(image.into_rgba8()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Color32;
 
     #[test]
     fn resizes_caches_and_purges() {
@@ -159,11 +192,23 @@ mod tests {
         assert_eq!(first.size, [200, 300]);
         let cached = cached_path(&source, 200);
         assert!(cached.is_file());
-        assert_eq!(load(&source, 200).unwrap().pixels, first.pixels);
+        let again = load(&source, 200).unwrap();
+        let close = |a: Color32, b: Color32| a.to_array().into_iter().zip(b.to_array()).all(|(a, b)| a.abs_diff(b) <= 3);
+        assert!(again.size == first.size && again.pixels.iter().zip(&first.pixels).all(|(a, b)| close(*a, *b)));
         assert_eq!(load(&source, 5000).unwrap().size, [800, 1200], "never enlarged");
         assert_eq!(load_covering(&source, 200, 200).unwrap().size, [200, 300]);
         assert_eq!(load_covering(&source, 5000, 100).unwrap().size, [800, 1200], "never enlarged");
         assert!(load_blurred(&source).unwrap().size[0] <= 320);
+
+        // Tidying up keeps what is used, and everything that isn't a resized copy.
+        let folder = paths::artwork_cache();
+        let names = ["0123456789abcdef0123456789abcdef_440.jpg", "0123456789ABCDEF0123456789ABCDEF_9x9.png", "notes_1.txt", "my_picture.png"];
+        names.iter().for_each(|name| std::fs::write(folder.join(name), "x").unwrap());
+        let old = cached.with_extension("png");
+        std::fs::write(&old, "x").unwrap();
+        tidy(&[source.to_string_lossy().into_owned()]);
+        assert!(cached.exists() && !old.exists());
+        assert_eq!(names.map(|name| folder.join(name).exists()), [false, false, true, true]);
 
         purge(source.to_str());
         assert!(!cached.exists());

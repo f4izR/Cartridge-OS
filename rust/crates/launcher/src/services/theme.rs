@@ -36,7 +36,6 @@ pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(0x18, 0x18, 0x18,
 pub const ON_ACCENT: Color32 = Color32::from_rgb(0x07, 0x10, 0x14);
 pub const SUCCESS: Color32 = Color32::from_rgb(0x45, 0xD6, 0x9A);
 pub const ERROR: Color32 = Color32::from_rgb(0xF0, 0x5D, 0x68);
-pub const INFORMATION: Color32 = Color32::from_rgb(0x49, 0xC1, 0xED);
 
 /// The accent colours and everything derived from them.
 #[derive(Debug, Clone, Copy, PartialEq)]

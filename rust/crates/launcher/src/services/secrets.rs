@@ -21,6 +21,10 @@ pub fn save<T: Serialize>(file: &str, value: &T) {
     }
 }
 
+pub fn is_saved(file: &str) -> bool {
+    paths::data_dir().join(file).is_file()
+}
+
 pub fn forget(file: &str) {
     let _ = std::fs::remove_file(paths::data_dir().join(file));
 }

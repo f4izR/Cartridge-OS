@@ -6,12 +6,10 @@
 //! so no password ever passes through here.
 
 use super::secrets::{self, challenge, random_text};
-use super::artwork_cache;
 use crate::app::UiHandle;
 use crate::platform::shell;
 use cartridge_core::artwork::{http_agent, percent_encode};
 use cartridge_core::paths;
-use egui::ColorImage;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -41,8 +39,6 @@ const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// Where the sign-in is kept, encrypted.
 const SAVED: &str = "spotify.dat";
 const MAX_RECENT: usize = 6;
-const MAX_COVER_BYTES: u64 = 8 * 1024 * 1024;
-const COVER_SIZE: u32 = 112;
 
 static HTTP: LazyLock<Agent> = LazyLock::new(|| http_agent(Duration::from_secs(15)));
 
@@ -141,16 +137,6 @@ pub fn installed() -> Option<String> {
 pub fn is_client_id(text: &str) -> bool {
     let text = text.trim();
     text.len() == 32 && text.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
-/// A cover for the list. Blocks.
-pub fn fetch_cover(url: &str) -> Option<ColorImage> {
-    if !url.starts_with("https://") {
-        return None;
-    }
-    let mut response = HTTP.get(url).call().ok().filter(|r| r.status().is_success())?;
-    let bytes = response.body_mut().with_config().limit(MAX_COVER_BYTES).read_to_vec().ok()?;
-    artwork_cache::square(&bytes, COVER_SIZE)
 }
 
 enum Error {
@@ -514,7 +500,7 @@ fn text(value: &Value) -> String {
 /// Images come largest first. The smallest one that is still sharp in a list will do.
 fn small_image(images: &Value) -> Option<String> {
     let all: Vec<&Value> = list(images).collect();
-    let sharp = all.iter().rev().find(|i| i["width"].as_u64().is_some_and(|w| w >= COVER_SIZE as u64));
+    let sharp = all.iter().rev().find(|i| i["width"].as_u64().is_some_and(|w| w >= crate::ui::covers::SQUARE as u64));
     sharp.or(all.first())?["url"].as_str().map(str::to_owned)
 }
 

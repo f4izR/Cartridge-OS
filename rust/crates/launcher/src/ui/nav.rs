@@ -1,7 +1,14 @@
 //! D-pad and arrow-key focus for panels and dialogs. Widgets register themselves while drawing; a
 //! direction then moves to the nearest one that way.
 
-use egui::{Id, Rect, Vec2};
+use super::widgets::ease_out_cubic;
+use egui::{Context, Id, Rect, Vec2};
+use std::time::Instant;
+
+/// How long the focus ring takes from one widget to the next.
+const GLIDE: f32 = 0.16;
+/// Widgets further apart than this sideways are in different columns.
+const COLUMN_GAP: f32 = 48.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {
@@ -17,6 +24,16 @@ struct Item {
     rect: Rect,
     /// Left/Right change the value instead of moving on.
     adjustable: bool,
+}
+
+/// The focus ring while it is on its way.
+#[derive(Debug, Clone, Copy)]
+struct Ring {
+    id: Id,
+    /// How far its corners still were from where they belong, when it set off.
+    from: (Vec2, Vec2),
+    since: Instant,
+    drawn: Rect,
 }
 
 #[derive(Default)]
@@ -35,6 +52,7 @@ pub struct Nav {
     /// Focus rings only show once a key or button was used, never for the mouse.
     visible: bool,
     scroll_to_focus: bool,
+    ring: Option<Ring>,
 }
 
 impl Nav {
@@ -87,6 +105,33 @@ impl Nav {
         self.focused = Some(id);
     }
 
+    pub fn is_focused(&self, id: Id) -> bool {
+        self.focused == Some(id)
+    }
+
+    /// Whether Left and Right change the focused widget's value.
+    pub fn on_adjustable(&self) -> bool {
+        self.items.iter().any(|i| Some(i.id) == self.focused && i.adjustable)
+    }
+
+    /// Where to draw the ring of the focused widget: it glides over from the one before.
+    pub fn ring(&mut self, ctx: &Context, id: Id, rect: Rect) -> Rect {
+        let mut ring = match self.ring {
+            Some(ring) if ring.id == id => ring,
+            old => {
+                let from = old.map_or((Vec2::ZERO, Vec2::ZERO), |old| (old.drawn.min - rect.min, old.drawn.max - rect.max));
+                Ring { id, from, since: Instant::now(), drawn: rect }
+            }
+        };
+        let left = 1.0 - ease_out_cubic(ring.since.elapsed().as_secs_f32() / GLIDE);
+        if left > 0.0 {
+            ctx.request_repaint();
+        }
+        ring.drawn = Rect::from_min_max(rect.min + ring.from.0 * left, rect.max + ring.from.1 * left);
+        self.ring = Some(ring);
+        ring.drawn
+    }
+
     pub fn shows_focus(&self, id: Id) -> bool {
         self.visible && self.focused == Some(id)
     }
@@ -114,9 +159,10 @@ impl Nav {
     /// Hides the ring again when the mouse takes over.
     pub fn mouse_used(&mut self) {
         self.visible = false;
+        self.ring = None;
     }
 
-    /// True if the focus moved.
+    /// True if the focus moved or a value changed.
     pub fn go(&mut self, dir: Dir) -> bool {
         self.visible = true;
         self.scroll_to_focus = true;
@@ -126,7 +172,7 @@ impl Nav {
         };
         if current.adjustable && matches!(dir, Dir::Left | Dir::Right) {
             self.adjust += if dir == Dir::Left { -1.0 } else { 1.0 };
-            return false;
+            return true;
         }
         let next = self
             .items
@@ -156,6 +202,10 @@ fn distance(from: Rect, to: Rect, dir: Dir) -> Option<f32> {
     };
     // Widgets of one row differ by a pixel or two in height; that doesn't make one "below" the other.
     if ahead < 1.0 || edge_gap < -4.0 {
+        return None;
+    }
+    // Up and Down stay in their column: at the end of a page they don't jump over to the list beside it.
+    if matches!(dir, Dir::Up | Dir::Down) && sideways > COLUMN_GAP {
         return None;
     }
     Some(edge_gap.max(0.0) + sideways * 4.0 + sideways_centre * 0.05)
@@ -197,10 +247,19 @@ mod tests {
     }
 
     #[test]
+    fn up_and_down_stay_in_their_column() {
+        // A list on the left, and one row of its page further right, level with the second entry.
+        let mut n = nav(&[(200., 40., 300., 30.), (0., 0., 100., 30.), (0., 40., 100., 30.), (0., 80., 100., 30.)]);
+        assert!(!n.go(Dir::Up) && !n.go(Dir::Down) && n.is_focused(Id::new(0)));
+        assert!(n.go(Dir::Left) && n.is_focused(Id::new(2)));
+    }
+
+    #[test]
     fn sliders_keep_left_and_right() {
         let mut n = nav(&[(0., 0., 10., 10.), (20., 0., 10., 10.)]);
         n.items[0].adjustable = true;
-        assert!(!n.go(Dir::Right));
+        assert!(n.go(Dir::Right) && n.on_adjustable());
+        assert!(n.is_focused(Id::new(0)));
         assert_eq!(n.adjustment(Id::new(0)), 1.0);
         assert_eq!(n.adjustment(Id::new(1)), 0.0);
     }

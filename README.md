@@ -28,6 +28,8 @@
 
 ![The Cartridge OS home screen: a row of games over fullscreen artwork](docs/images/cartridge-os-home.jpg)
 
+![A game's page: description, trailer, latest updates and screenshots](docs/images/cartridge-os-game-page.jpg)
+
 **Cartridge OS is a free game launcher that turns a Windows PC into a console for the couch.** It finds the games you already have, whichever store they came from, and lets you browse and start them with an Xbox or PlayStation controller. No account needed.
 
 ## Features
@@ -36,7 +38,8 @@
 - **Made for a controller.** Xbox, PlayStation (DualShock and DualSense) and most other controllers. The right stick moves the mouse, so you can stay on the couch.
 - **Covers and backgrounds by themselves.** Artwork is found online, and you can replace it for each game.
 - **In-game overlay.** Press the Guide or PS button to go back to the launcher or quit the game.
-- **Music on the home screen.** See what's playing, pause and skip. With Spotify Premium you can also browse your playlists and search.
+- **Music on the home screen.** See what's playing, pause and skip. With Spotify Premium you can also browse your playlists and search, and YouTube Music playlists play from their links.
+- **A page for every game.** Press Down for its description, your Steam achievements, the latest updates, screenshots and trailers, without leaving the app. Also for games from other stores.
 - **Your playtime.** Time played, last played, and a Continue button for your latest game.
 - **Updates itself.** New versions download in the background and install when you choose.
 - **Your colours, sounds and screen saver.** When you're away, your games' artwork drifts behind a clock, with your latest games and the music that's on.
@@ -48,7 +51,7 @@
 
 ![Settings screen: scan for games from Steam, Epic, GOG, Ubisoft, EA, Battle.net and Riot](docs/images/cartridge-os-settings.jpg)
 
-> **In testing:** a Discord panel to join voice channels, mute and deafen. Until Discord approves the app, it only works for people invited as testers.
+> **In testing:** a Discord panel to join voice channels, mute and deafen, with your current call on the home screen. Until Discord approves the app, it only works for people invited as testers.
 
 ## Install
 
@@ -64,7 +67,7 @@ All in **Settings → Library**:
 
 - **Scan for Games** adds everything installed through Steam, Epic, GOG, Ubisoft Connect, EA App, Battle.net and Riot.
 - **Find More Games** looks for standalone and DRM-free games, and games from the Xbox app or Microsoft Store. It shows a list first, and you tick what should be added.
-- **Add Game** lets you pick any program yourself.
+- **Add a Game** lets you pick any program yourself.
 
 ## Controls
 
@@ -73,14 +76,19 @@ All in **Settings → Library**:
 | Move around | D-pad or left stick | Arrow keys |
 | Play the selected game | A / ✕ | Enter |
 | Back | B / ○ | Esc |
+| Change a setting | Left, right | Left, right |
 | Change page | LB, RB / L1, R1 | Q, E |
+| About the selected game, on Home | Down | Down |
+| First or last game, on Home | LT, RT / L2, R2 | Home, End |
+| Previous or next song, on Home | Right stick | P, N |
 | Settings | View / Share | Tab |
 | Music on Home, search in Library | X / □ | M on Home |
 | Add a game | Y / △ | Insert |
 | Game options in Library, Discord on Home | Menu / Options | Menu key, V for Discord |
-| Overlay in a game | Guide / PS | Ctrl+Shift+O |
+| Overlay in a game, or back to it | Guide / PS | Ctrl+Shift+O |
+| Open from the desktop | Guide / PS | |
 | Power menu | Guide / PS | F4 |
-| Move the mouse and click | Right stick, right trigger | |
+| Move the mouse and click, except on Home | Right stick, right trigger | |
 
 Closing the window keeps Cartridge OS in the tray beside the clock. Right-click the icon there to exit completely.
 
@@ -102,7 +110,7 @@ Xbox controllers, PlayStation DualShock and DualSense, and most others that Wind
 No. It only shows and starts the games already on your PC.
 
 ### A game is missing. What can I do?
-Try **Find More Games**, or choose **Add Game** and pick its program. GOG, Ubisoft Connect, EA App, Battle.net and Xbox games are harder to detect than Steam, Epic and Riot ones.
+Try **Find More Games**, or choose **Add a Game** and pick its program. GOG, Ubisoft Connect, EA App, Battle.net and Xbox games are harder to detect than Steam, Epic and Riot ones.
 
 ### Why doesn't the overlay show in my game?
 Games in exclusive fullscreen draw over everything else. Switch the game to borderless or windowed mode.

@@ -54,7 +54,13 @@ pub fn system_drive() -> String {
 /// Appends one timestamped line to a log in the data folder. Logging must never break anything, so errors are dropped.
 pub fn append_log(file_name: &str, message: &str) {
     use std::io::Write;
+    /// Then it starts over, so logs stay small however long the app is used.
+    const MAX_LOG: u64 = 512 * 1024;
     let _ = std::fs::create_dir_all(data_dir());
+    let path = data_dir().join(file_name);
+    if path.metadata().is_ok_and(|m| m.len() > MAX_LOG) {
+        let _ = std::fs::rename(&path, path.with_extension("old.log"));
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

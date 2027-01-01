@@ -3,11 +3,14 @@
 
 use super::widgets::{ease_out_cubic, gradient_polygon, lerp_color, UNIT};
 use super::logo;
-use crate::services::{artwork_cache, asset};
+use crate::services::artwork_cache;
 use egui::{pos2, vec2, Color32, Context, Painter, Rect, Shape, TextureHandle};
 use std::time::Instant;
 
 pub const SIZE: (f64, f64) = (560.0, 360.0);
+/// Part of the program, since the "Updating" screen runs from a copy of it that has no other files around.
+pub const MARK: &[u8] = include_bytes!("../../../../../src/CartridgeOS.Launcher/Assets/app-icon.png");
+const WORDMARK: &[u8] = include_bytes!("../../../../../src/CartridgeOS.Launcher/Assets/wordmark.png");
 const BACKGROUND: Color32 = Color32::from_rgb(0x0A, 0x0B, 0x0D);
 /// When the cartridge lands in the console.
 const LANDS: f32 = 1.25;
@@ -19,7 +22,7 @@ const LENGTH: f32 = 2.9;
 pub struct Splash {
     started: Option<Instant>,
     /// The cartridge and the name.
-    pictures: Option<[Option<TextureHandle>; 2]>,
+    pictures: Option<[TextureHandle; 2]>,
     landed: bool,
 }
 
@@ -42,7 +45,7 @@ pub enum Event {
 
 impl Splash {
     pub fn show(&mut self, ctx: &Context) -> Event {
-        let pictures = self.pictures.get_or_insert_with(|| ["app-icon.png", "wordmark.png"].map(|name| picture(ctx, name)));
+        let pictures = self.pictures.get_or_insert_with(|| [embedded(ctx, "mark", MARK), embedded(ctx, "wordmark", WORDMARK)]);
         let now = self.started.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
         ctx.request_repaint();
         let screen = ctx.content_rect();
@@ -60,13 +63,13 @@ impl Splash {
     }
 }
 
-fn picture(ctx: &Context, name: &str) -> Option<TextureHandle> {
-    let image = artwork_cache::to_color_image(artwork_cache::decode(&asset(name))?.into_rgba8());
+pub fn embedded(ctx: &Context, name: &str, png: &[u8]) -> TextureHandle {
+    let image = image::load_from_memory(png).map(|i| artwork_cache::to_color_image(i.into_rgba8())).unwrap_or_default();
     let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
-    Some(ctx.load_texture(name, image, options))
+    ctx.load_texture(name, image, options)
 }
 
-fn paint(painter: &Painter, screen: Rect, now: f32, pictures: &[Option<TextureHandle>; 2]) {
+fn paint(painter: &Painter, screen: Rect, now: f32, pictures: &[TextureHandle; 2]) {
     let [cartridge, name] = pictures;
     let centre = screen.center();
     let white = |alpha: f32| Color32::WHITE.gamma_multiply(alpha);
@@ -104,12 +107,12 @@ fn paint(painter: &Painter, screen: Rect, now: f32, pictures: &[Option<TextureHa
     let mut line = above.clone();
     line.multiply_opacity(1.0 - solid);
     logo::trace(&line, place, ease_in_out(phase(now, 0.0, 0.7)));
-    if let Some(cartridge) = cartridge.as_ref().filter(|_| solid > 0.0) {
+    if solid > 0.0 {
         above.image(cartridge.id(), place, UNIT, white(solid));
     }
 
     let shown = ease_out_cubic(phase(now, LEAVES + 0.4, 0.4));
-    if let Some(name) = name.as_ref().filter(|_| shown > 0.0) {
+    if shown > 0.0 {
         let size = name.size_vec2() * (NAME / name.size_vec2().x);
         let at = pos2(left + width + GAP - 10.0 * (1.0 - shown), centre.y - size.y * 0.52);
         painter.image(name.id(), Rect::from_min_size(at, size), UNIT, white(shown));

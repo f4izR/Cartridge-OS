@@ -35,10 +35,13 @@ pub struct Background {
 }
 
 impl Background {
-    pub fn show(&mut self, ui: &Ui, rect: Rect, model: &mut Model) {
+    /// `still` where hardly anything of it shows, so moving it would be wasted work.
+    pub fn show(&mut self, ui: &Ui, rect: Rect, still: bool, model: &mut Model) {
         let now = Instant::now();
         self.follow_selection(ui, rect, model, now);
-        if self.picture.is_some() && ui.input(|i| i.focused) {
+        // On battery power it rests, too.
+        let still = still || model.device_battery.is_some_and(|b| !b.plugged_in);
+        if self.picture.is_some() && !still && ui.input(|i| i.focused) {
             // stable_dt predicts 1/60 when the repaint was requested for later, which would halve the pan.
             self.drift += ui.input(|i| i.unstable_dt).min(0.1);
             ui.ctx().request_repaint_after(Duration::from_millis(33));

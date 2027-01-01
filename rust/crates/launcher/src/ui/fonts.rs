@@ -1,5 +1,9 @@
 use egui::{FontData, FontDefinitions, FontFamily, FontId};
+use std::os::windows::io::AsRawHandle;
 use std::sync::{Arc, OnceLock};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY};
 
 const SEMIBOLD: &str = "semibold";
 const BOLD: &str = "bold";
@@ -15,8 +19,8 @@ pub fn definitions() -> FontDefinitions {
             let fallbacks = fonts.families[&FontFamily::Proportional].clone();
             let folder = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()) + r"\Fonts\";
             let mut load = |name: &str, file: &str| {
-                if let Ok(bytes) = std::fs::read(format!("{folder}{file}")) {
-                    fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+                if let Some(bytes) = map_file(&format!("{folder}{file}")) {
+                    fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
                 }
             };
             load("regular", "segoeui.ttf");
@@ -45,6 +49,20 @@ pub fn definitions() -> FontDefinitions {
             fonts
         })
         .clone()
+}
+
+/// The file as memory that Windows reads in when needed and shares with every other program using it. Fonts are
+/// large, and egui would keep two copies of each otherwise. Stays for as long as the program runs.
+fn map_file(path: &str) -> Option<&'static [u8]> {
+    let file = std::fs::File::open(path).ok()?;
+    let length = usize::try_from(file.metadata().ok()?.len()).ok().filter(|&l| l > 0)?;
+    // SAFETY: the view is never unmapped, is as long as the file, and Windows doesn't let a mapped file shrink.
+    unsafe {
+        let mapping = CreateFileMappingW(HANDLE(file.as_raw_handle()), None, PAGE_READONLY, 0, 0, PCWSTR::null()).ok()?;
+        let view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+        let _ = CloseHandle(mapping); // the view keeps it alive
+        (!view.Value.is_null()).then(|| std::slice::from_raw_parts(view.Value as *const u8, length))
+    }
 }
 
 pub fn regular(size: f32) -> FontId {

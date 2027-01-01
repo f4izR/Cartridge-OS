@@ -2,6 +2,7 @@
 //! own CDN; everything else is matched by title, or by the folder it is
 //! installed in, on SteamGridDB, then TheGamesDB. Each file is fetched once.
 
+use crate::game_info;
 use crate::models::Game;
 use crate::paths;
 use crate::scanning::names::{match_score, search_names};
@@ -123,6 +124,15 @@ pub fn fetch_box_art(game: &Game) -> Option<PathBuf> {
         return Some(target);
     }
     let _slot = Slot::acquire();
+    // Steam's own pictures first, also for games from elsewhere: the keys for the other sites are shared by
+    // everyone who uses this app.
+    if game.steam_app_id().is_none() {
+        if let Some(id) = game_info::steam_id(game) {
+            if download(&game.title, &steam_cdn(&id.to_string(), "library_600x900_2x.jpg"), &target) {
+                return Some(target);
+            }
+        }
+    }
     let settings = AppSettings::load();
     let url = steam_grid_db_box_art(game, key(&settings.steam_grid_db_api_key_override, STEAM_GRID_DB_KEY))
         .or_else(|| {
@@ -148,17 +158,12 @@ pub fn fetch_hero(game: &Game) -> Option<PathBuf> {
     if target.exists() {
         return Some(target);
     }
-    let mut urls = Vec::new();
-    if let Some(id) = game.steam_app_id() {
-        urls.push(steam_cdn(id, "library_hero_2x.jpg"));
-    }
-    if let Some(url) = steam_grid_db_hero(game) {
-        urls.push(url);
-    }
-    if let Some(id) = game.steam_app_id() {
-        urls.push(steam_cdn(id, "library_hero.jpg"));
-    }
-    for url in urls {
+    let steam_id = game.steam_app_id().map(str::to_owned).or_else(|| game_info::steam_id(game).map(|id| id.to_string()));
+    let steam = |file: &str| steam_id.as_ref().map(|id| steam_cdn(id, file));
+    // Each one is only asked for when the ones before it had nothing.
+    let sources: [&dyn Fn() -> Option<String>; 3] =
+        [&|| steam("library_hero_2x.jpg"), &|| steam_grid_db_hero(game), &|| steam("library_hero.jpg")];
+    for url in sources.into_iter().filter_map(|source| source()) {
         if download(&game.title, &url, &target) {
             for ext in ["gif", "webp"] {
                 let _ = std::fs::remove_file(cache_dir().join(format!("{base}.{ext}")));

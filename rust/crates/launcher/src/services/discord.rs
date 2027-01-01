@@ -9,6 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const CLIENT_ID: &str = "1535179486117502976";
 const LOG: &str = "discord.log";
+/// The logo by its address, so that a new one shows up without uploading it in Discord's developer portal.
+const LOGO: &str = "https://raw.githubusercontent.com/f4izR/Cartridge-OS/main/assets/logo/discord-asset-1024.png";
 /// Replies are a few hundred bytes. Anything huge means we lost the framing.
 const MAX_FRAME: usize = 1 << 20;
 
@@ -50,8 +52,13 @@ fn unix_now() -> u64 {
 
 /// `None` while Discord isn't running.
 pub fn open_pipe() -> Option<File> {
-    let open = |i: i32| OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\discord-ipc-{i}")).ok();
-    (0..10).find_map(open)
+    let open = |name: String| OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\{name}")).ok();
+    // For trying things out against a stand-in while the real Discord is running.
+    #[cfg(debug_assertions)]
+    if let Ok(stand_in) = std::env::var("CARTRIDGEOS_TEST_DISCORD") {
+        return open(stand_in);
+    }
+    (0..10).find_map(|i| open(format!("discord-ipc-{i}")))
 }
 
 fn connect() -> Option<File> {
@@ -85,7 +92,7 @@ fn activity(game: Option<&str>, app_started: u64, now: u64) -> Value {
         "details": details,
         "state": state,
         "timestamps": { "start": start },
-        "assets": { "large_image": "logo", "large_text": "Cartridge OS" },
+        "assets": { "large_image": LOGO, "large_text": "Cartridge OS" },
     })
 }
 

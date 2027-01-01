@@ -1,5 +1,6 @@
 //! One OS window with its OpenGL surface and egui context.
 
+use crate::platform::windowing;
 use crate::services::theme;
 use crate::ui::fonts;
 use egui_glow::EguiGlow;
@@ -125,6 +126,12 @@ impl Host {
             return true;
         }
         false
+    }
+
+    /// To the front, with the keyboard.
+    pub fn focus(&self) {
+        self.window.focus_window();
+        windowing::take_foreground(self.hwnd());
     }
 
     pub fn is_visible(&self) -> bool {

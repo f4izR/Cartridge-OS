@@ -9,6 +9,8 @@ pub mod sound;
 pub mod spotify;
 pub mod theme;
 pub mod updates;
+pub mod video;
+pub mod youtube;
 
 use std::path::PathBuf;
 

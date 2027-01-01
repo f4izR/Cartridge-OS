@@ -4,32 +4,32 @@
 use crate::app::{App, UiHandle};
 use crate::input::{Action, ControllerKind};
 use crate::platform::{shell, system};
-use crate::services::media::{self, Media, MediaCommand, NowPlaying};
+use crate::services::media::{self, service_of, Media, MediaCommand, NowPlaying, Service};
 use crate::services::discord_voice::{self, DiscordVoice, Voice};
 use crate::services::pool::Pool;
 use crate::services::sound::{Clip, SoundPlayer};
 use crate::services::spotify::{self, Music, Spotify};
 use crate::services::theme::Theme;
 use crate::services::updates;
-use crate::services::{artwork_cache, connectivity};
+use crate::services::{artwork_cache, connectivity, youtube};
 use crate::ui::modals::Modal;
 use cartridge_core::scanning::{self, standalone};
 use cartridge_core::updates::{UpdateInfo, UpdateState};
-use cartridge_core::{artwork, paths, AppSettings, Game, GameDatabase, MusicAppEntry};
+use cartridge_core::{artwork, game_info, paths, AppSettings, Game, GameDatabase, MusicAppEntry, SavedPlaylist};
 use chrono::{DateTime, Utc};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// How long a music app gets to start playing after it was opened from here.
+const MUSIC_TIMEOUT: Duration = Duration::from_secs(20);
+/// A playlist that was just opened doesn't count as playing before this, since the one before may still be.
+const MUSIC_SETTLE: Duration = Duration::from_secs(2);
 const MAX_RECENT: usize = 10;
 const MAX_SCAN_DIRECTORIES: usize = 5;
 const RESCAN_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const ERROR_TOAST: Duration = Duration::from_secs(6);
 const STATUS_TOAST: Duration = Duration::from_secs(4);
-/// Tiles right of the selected one on Home. Whatever comes after them is stacked in one more tile.
-pub const CAROUSEL_SIDE: usize = 5;
-/// Pictures shown in that stack.
-const CAROUSEL_STACK: usize = 4;
 
 const TILE_ASPECT: f64 = 2.0 / 3.0;
 const TILE_ASPECT_TOLERANCE: f64 = 0.05;
@@ -100,6 +100,8 @@ pub struct Library {
     pub recent: Vec<i64>,
     pub search: String,
     pub show_all_on_home: bool,
+    /// Home stands on the tile after the last game, which leads to the whole library.
+    pub at_end: bool,
 }
 
 impl Library {
@@ -136,32 +138,46 @@ impl Library {
         if picked.is_empty() { visible } else { picked }
     }
 
-    pub fn carousel(&self) -> Carousel {
-        let games = self.home_games();
-        if games.is_empty() {
-            return Carousel::default();
-        }
-        let centre = position(&games, self.selected);
-        let side = CAROUSEL_SIDE.min(games.len() - 1); // never the same game twice
-        let game = |offset: usize| games[(centre + offset) % games.len()];
-        Carousel {
-            slots: (0..=side).map(game).collect(),
-            stack: (side + 1..games.len()).take(CAROUSEL_STACK).map(game).collect(),
-            stacked: games.len() - side - 1,
-        }
-    }
-
-    /// Moves along the carousel, wrapping at both ends. True if the selection changed.
+    /// One step along the row, which has two ends. The last stop is the tile after the games. True if anything
+    /// changed.
     pub fn step_home(&mut self, step: isize) -> bool {
         let games = self.home_games();
         if games.is_empty() {
             return false;
         }
-        let next = (position(&games, self.selected) as isize + step).rem_euclid(games.len() as isize) as usize;
-        self.select(games[next])
+        if self.at_end {
+            self.at_end = step >= 0;
+            return !self.at_end;
+        }
+        let at = position(&games, self.selected);
+        match at.checked_add_signed(step) {
+            Some(next) if next < games.len() => self.select(games[next]),
+            Some(_) => {
+                self.at_end = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// To the first or the last game.
+    pub fn jump_home(&mut self, last: bool) -> bool {
+        let games = self.home_games();
+        let end = if last { games.last() } else { games.first() };
+        let moved = std::mem::take(&mut self.at_end);
+        end.is_some_and(|&id| self.select(id)) || moved
+    }
+
+    /// What is shown next when nobody touches anything. Starts over after the last one.
+    pub fn cycle_home(&mut self) {
+        let games = self.home_games();
+        if !games.is_empty() {
+            self.select(games[(position(&games, self.selected) + 1) % games.len()]);
+        }
     }
 
     pub fn select(&mut self, id: i64) -> bool {
+        self.at_end = false;
         self.selected.replace(id) != Some(id)
     }
 
@@ -182,14 +198,21 @@ pub fn position(ids: &[i64], selected: Option<i64>) -> usize {
     selected.and_then(|id| ids.iter().position(|&other| other == id)).unwrap_or(0)
 }
 
-#[derive(Default, Debug, PartialEq)]
-pub struct Carousel {
-    /// Ids from the selected game rightwards.
-    pub slots: Vec<i64>,
-    /// The first few games that didn't fit in the row.
-    pub stack: Vec<i64>,
-    /// How many didn't fit altogether.
-    pub stacked: usize,
+/// What YouTube says is in a playlist.
+pub enum Songs {
+    Found(Vec<youtube::Song>),
+    /// Private, empty, or not reachable.
+    Hidden,
+}
+
+/// A music app that was opened from here and hasn't shown up as playing yet.
+#[derive(Debug, Clone)]
+pub struct Opening {
+    pub name: String,
+    pub service: Service,
+    since: Instant,
+    /// Its window came to the front, so the launcher has to come back once it plays.
+    come_back: bool,
 }
 
 #[derive(Default)]
@@ -208,6 +231,11 @@ pub struct Model {
     pub sound: SoundPlayer,
     pub media: Media,
     pub now_playing: Option<NowPlaying>,
+    pub opening: Option<Opening>,
+    /// When a skip button was last used, and whether it was the forward one.
+    pub skipped: Option<(Instant, bool)>,
+    /// What the play button was just pressed for. Until the player has caught up, its reports may be stale.
+    wanted: Option<(bool, Instant)>,
     pub now_playing_icon: Option<egui::ColorImage>,
     /// The track's cover, and a number that changes with it.
     pub now_playing_cover: (u64, Option<egui::ColorImage>),
@@ -218,6 +246,13 @@ pub struct Model {
     pub music: Music,
     /// How to start Spotify, if it is on this PC.
     spotify_app: Option<String>,
+    /// The same for YouTube Music.
+    youtube_app: Option<String>,
+    pub adding_playlist: bool,
+    /// Songs by playlist. `None` inside while they are being asked for.
+    pub songs: HashMap<String, Option<Songs>>,
+    /// The music was paused for a trailer.
+    hushed: bool,
 
     pub controller: ControllerKind,
     pub controller_battery: Option<u8>,
@@ -225,6 +260,7 @@ pub struct Model {
     pub cursor_locked: bool,
     pub connection: connectivity::Connection,
     pub running_title: Option<String>,
+    pub running_id: Option<i64>,
 
     pub error: Option<(String, Instant)>,
     pub status: Option<(String, Instant)>,
@@ -276,6 +312,14 @@ impl Model {
                                 model.now_playing_icon = icon;
                             }
                             model.now_playing = state;
+                            if let (Some(playing), Some((wanted, at))) = (&mut model.now_playing, model.wanted) {
+                                if same_app && at.elapsed() < media::CATCH_UP {
+                                    playing.playing = wanted;
+                                }
+                            }
+                            if model.music_arrived() {
+                                app.show_launcher();
+                            }
                         }
                         media::Event::Cover(cover) => model.now_playing_cover = (model.now_playing_cover.0 + 1, cover),
                     }
@@ -294,6 +338,9 @@ impl Model {
             sound: SoundPlayer::start(),
             media,
             now_playing: None,
+            opening: None,
+            skipped: None,
+            wanted: None,
             now_playing_icon: None,
             now_playing_cover: (0, None),
             discord: DiscordVoice::start(ui.clone()),
@@ -302,12 +349,17 @@ impl Model {
             spotify: Spotify::start(ui.clone()),
             music: Music::default(),
             spotify_app: spotify::installed(),
+            youtube_app: youtube::installed(),
+            adding_playlist: false,
+            songs: HashMap::new(),
+            hushed: false,
             controller: ControllerKind::Keyboard,
             controller_battery: None,
             device_battery: system::battery(),
             cursor_locked: false,
             connection: connectivity::Connection::Other,
             running_title: None,
+            running_id: None,
             error: None,
             status: None,
             update: None,
@@ -340,12 +392,17 @@ impl Model {
             model.rescan_quietly();
         }
         model.start_connectivity_probe();
+        let games = model.library.games.iter().map(|t| &t.game);
+        let pictures = games.flat_map(|g| [&g.artwork_path, &g.hero_image_path, &g.custom_background_path]).flatten().cloned();
+        let pictures: Vec<String> = pictures.collect();
+        model.decoding.run(move || artwork_cache::tidy(&pictures));
         Ok(model)
     }
 
     /// Once a second or so, while the launcher window is open.
     pub fn tick(&mut self, now: Instant) {
         self.device_battery = system::battery();
+        self.follow_opening();
         if now >= self.next_rescan {
             self.next_rescan = now + RESCAN_INTERVAL;
             self.rescan_quietly();
@@ -533,6 +590,7 @@ impl Model {
         }
         self.library.rebuild_recent();
         artwork::purge_downloads(&game.title, id);
+        game_info::forget(id);
         for path in [&game.artwork_path, &game.hero_image_path, &game.custom_background_path] {
             artwork_cache::purge(path.as_deref());
         }
@@ -793,25 +851,173 @@ impl Model {
         });
     }
 
-    /// Spotify first when it is on this PC, then the ones the user added.
+    /// The services on this PC first, then the apps the user added.
     pub fn music_apps(&self) -> Vec<MusicAppEntry> {
         let added = &self.settings.music_apps;
-        let found = self.spotify_app.iter().filter(|_| !added.iter().any(|a| media::is_spotify(&a.executable_path)));
-        found.map(|target| MusicAppEntry { name: "Spotify".into(), executable_path: target.clone() }).chain(added.iter().cloned()).collect()
+        let youtube = self.youtube_app.clone().or_else(|| self.has_youtube_music().then(|| youtube::HOME.to_owned()));
+        let found = [("Spotify", self.spotify_app.clone()), (youtube::NAME, youtube)];
+        let found = found.into_iter().filter_map(|(name, target)| Some(MusicAppEntry { name: name.into(), executable_path: target? }));
+        let new = |app: &MusicAppEntry| !added.iter().any(|a| service_of(&a.executable_path, &a.name) == service_of(&app.executable_path, &app.name));
+        found.filter(new).chain(added.iter().cloned()).collect()
+    }
+
+    /// Installed as an app, or set up with playlists.
+    pub fn has_youtube_music(&self) -> bool {
+        self.youtube_app.is_some() || !self.settings.youtube_playlists.is_empty()
+    }
+
+    pub fn has_spotify(&self) -> bool {
+        self.spotify_app.is_some() || self.music.status == spotify::Status::Connected
     }
 
     pub fn start_spotify(&mut self) {
-        if let Some(index) = self.music_apps().iter().position(|a| media::is_spotify(&a.executable_path)) {
+        let is_it = |a: &MusicAppEntry| service_of(&a.executable_path, &a.name) == Service::Spotify;
+        if let Some(index) = self.music_apps().iter().position(is_it) {
             self.launch_music_app(index);
         }
     }
 
+    /// Opens it in the background and has it carry on playing.
     pub fn launch_music_app(&mut self, index: usize) {
-        let Some(app) = self.music_apps().get(index).cloned() else { return };
+        let Some(app) = self.music_apps().get(index).cloned().filter(|_| self.opening.is_none()) else { return };
+        let service = service_of(&app.executable_path, &app.name);
         match shell::open(&app.executable_path, None, true) {
-            Ok(_) => self.media.send(MediaCommand::Resume(app.executable_path)),
+            Ok(_) => {
+                self.opening = Some(Opening { name: app.name, service, since: Instant::now(), come_back: false });
+                self.media.send(MediaCommand::Resume(app.executable_path, service));
+            }
             Err(error) => self.show_error(format!("Couldn't launch \"{}\": {}", app.name, error.message())),
         }
+    }
+
+    /// Asks for a playlist's songs, once per session.
+    pub fn look_up_songs(&mut self, playlist: &str) {
+        if self.songs.contains_key(playlist) {
+            return;
+        }
+        self.songs.insert(playlist.to_owned(), None);
+        let (ui, id) = (self.ui.clone(), playlist.to_owned());
+        self.downloads.run(move || {
+            let songs = youtube::songs(&id).filter(|s| !s.is_empty()).map_or(Songs::Hidden, Songs::Found);
+            ui.post(move |app| drop(app.model.songs.insert(id, Some(songs))));
+        });
+    }
+
+    /// Work that waits for the network or the disk, off the UI thread.
+    pub fn background(&self, work: impl FnOnce() + Send + 'static) {
+        self.downloads.run(work);
+    }
+
+    /// Trailers have their own sound, so the music stops for them and carries on afterwards.
+    pub fn hush(&mut self, on: bool) {
+        let playing = self.now_playing.as_ref().is_some_and(|p| p.playing);
+        if on && !self.hushed && playing {
+            self.hushed = true;
+            self.control_music(MediaCommand::TogglePlayPause);
+        } else if !on && std::mem::take(&mut self.hushed) && !playing {
+            self.control_music(MediaCommand::TogglePlayPause);
+        }
+    }
+
+    pub fn play_on_youtube(&mut self, playlist: &str, song: Option<&str>) {
+        if self.opening.is_some() {
+            return;
+        }
+        // It opens in a window of its own, next to whatever plays now.
+        self.media.send(MediaCommand::Pause);
+        if !youtube::play(playlist, song) {
+            return self.show_error("Couldn't open the browser.");
+        }
+        let service = Service::YouTubeMusic;
+        self.opening = Some(Opening { name: youtube::NAME.into(), service, since: Instant::now(), come_back: true });
+        self.media.send(MediaCommand::Resume(String::new(), service));
+    }
+
+    pub fn open_youtube_music(&mut self) {
+        let opened = match &self.youtube_app {
+            Some(app) => shell::open(app, None, false).is_ok(),
+            None => youtube::open(youtube::HOME),
+        };
+        if !opened {
+            self.show_error("Couldn't open YouTube Music.");
+        }
+    }
+
+    /// Whether the app that was being opened plays now, and the launcher should come back to the front.
+    fn music_arrived(&mut self) -> bool {
+        let (Some(opening), Some(playing)) = (&self.opening, &self.now_playing) else { return false };
+        let is_it = opening.service == Service::Other || opening.service == playing.service;
+        if !is_it || (opening.come_back && (!playing.playing || opening.since.elapsed() < MUSIC_SETTLE)) {
+            return false;
+        }
+        self.opening.take().is_some_and(|opening| opening.come_back)
+    }
+
+    fn follow_opening(&mut self) {
+        if self.music_arrived() {
+            return self.ui.post(App::show_launcher);
+        }
+        let Some(opening) = self.opening.take_if(|o| o.since.elapsed() >= MUSIC_TIMEOUT) else { return };
+        if opening.come_back {
+            self.ui.post(App::show_launcher);
+            self.show_error("YouTube Music opened but didn't start by itself. Press play in its window. To skip that next time, allow music.youtube.com to autoplay in your browser.");
+        } else {
+            self.show_status(format!("{} is open, but nothing is playing in it yet.", opening.name));
+        }
+    }
+
+    /// Presses a button of the player. Shown at once, before the player confirms it.
+    pub fn control_music(&mut self, command: MediaCommand) {
+        match &command {
+            MediaCommand::TogglePlayPause => {
+                if let Some(playing) = &mut self.now_playing {
+                    if let Some(timeline) = &mut playing.timeline {
+                        timeline.rebase(playing.playing);
+                    }
+                    playing.playing = !playing.playing;
+                    self.wanted = Some((playing.playing, Instant::now()));
+                }
+            }
+            MediaCommand::Next => self.skipped = Some((Instant::now(), true)),
+            MediaCommand::Previous => self.skipped = Some((Instant::now(), false)),
+            _ => {}
+        }
+        self.media.send(command);
+    }
+
+    /// Adds a YouTube Music playlist by its link. False if that isn't one.
+    pub fn add_playlist(&mut self, link: &str) -> bool {
+        let Some(id) = youtube::playlist_id(link) else {
+            self.show_error("That isn't a playlist link. In YouTube Music, open the playlist, then Share and Copy link.");
+            return false;
+        };
+        if id == youtube::liked().id || self.settings.youtube_playlists.iter().any(|p| p.id == id) {
+            self.show_status("That playlist is already in the music panel.");
+            return true;
+        }
+        self.adding_playlist = true;
+        let ui = self.ui.clone();
+        self.downloads.run(move || {
+            let found = youtube::look_up(&id);
+            ui.post(move |app| {
+                let model = &mut app.model;
+                model.adding_playlist = false;
+                let playlist = match found {
+                    youtube::Lookup::Found(playlist) => {
+                        model.show_status(format!("Added \"{}\".", playlist.title));
+                        playlist
+                    }
+                    youtube::Lookup::Hidden => {
+                        model.show_status("Added without its name, since it is private. It plays if your browser is signed in to YouTube Music.");
+                        SavedPlaylist { id, title: "Private playlist".into(), image: None }
+                    }
+                    youtube::Lookup::Offline => return model.show_error("Couldn't reach YouTube. Check your connection and try again."),
+                };
+                model.settings.youtube_playlists.push(playlist);
+                model.settings_changed();
+            });
+        });
+        true
     }
 
     // --- Web and updates ---
@@ -933,22 +1139,22 @@ mod tests {
     }
 
     #[test]
-    fn carousel_wraps_and_never_repeats() {
+    fn the_row_has_two_ends() {
         let mut l = library(3);
-        l.selected = Some(3);
-        assert_eq!(l.carousel(), Carousel { slots: vec![3, 1, 2], ..Default::default() });
-        let big = library(20).carousel();
-        assert_eq!((big.slots, big.stack, big.stacked), ((1..=6).collect(), vec![7, 8, 9, 10], 14));
-        let seven = library(7).carousel();
-        assert_eq!((seven.slots.len(), seven.stack, seven.stacked), (6, vec![7], 1));
-        assert_eq!(library(0).carousel(), Carousel::default());
-
-        assert!(l.step_home(1));
+        assert!(!l.step_home(-1), "nothing before the first");
+        assert!(l.step_home(1) && l.step_home(1));
+        assert_eq!((l.selected, l.at_end), (Some(3), false));
+        assert!(l.step_home(1) && l.at_end, "then the way to the library");
+        assert!(!l.step_home(1));
+        assert!(l.step_home(-1));
+        assert_eq!((l.selected, l.at_end), (Some(3), false));
+        assert!(l.jump_home(false) && !l.jump_home(false));
         assert_eq!(l.selected, Some(1));
-        l.step_home(-1);
-        assert_eq!(l.selected, Some(3));
-        assert!(!library(1).step_home(1));
-        assert!(!library(0).step_home(1));
+        assert!(l.jump_home(true));
+        l.cycle_home();
+        assert_eq!(l.selected, Some(1), "by itself it starts over");
+        assert!(!library(0).step_home(1) && !library(0).jump_home(true));
+        library(0).cycle_home();
     }
 
     #[test]
