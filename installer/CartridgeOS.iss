@@ -4,7 +4,7 @@
 ; start at user logon. Requires admin (Program Files + service install).
 
 #define MyAppName "Cartridge OS"
-#define MyAppVersion "1.3.1"
+#define MyAppVersion "1.4.0"
 #define MyAppExeName "CartridgeOS.Launcher.exe"
 #define MyServiceExeName "CartridgeOS.Service.exe"
 #define MyServiceName "CartridgeOS"
@@ -54,7 +54,11 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 ; which on a real machine can be a dedicated Administrator account rather than the person who'll
 ; actually use the app day to day. Confirmed live: a {userstartup} shortcut landed in
 ; C:\Users\Administrator\...\Startup instead of the real end-user account during a manual test.
-Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\Launcher\{#MyAppExeName}"""; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\Launcher\{#MyAppExeName}"" --sign-in"; Tasks: autostart; Flags: uninsdeletevalue
+; Updates install silently and leave the task above unticked, so an entry that is already there is brought up to date here.
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\Launcher\{#MyAppExeName}"" --sign-in"; Check: StartsWithWindows; Flags: uninsdeletevalue
+; The same entry for one user, which the launcher adds when it is turned on in its settings.
+Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "{#MyAppName}"; Flags: uninsdeletevalue
 
 [Run]
 ; Service: created stopped, given a restart-on-crash policy, then started. sc.exe is quoted with
@@ -86,6 +90,11 @@ begin
   Exec(ExpandConstant('{cmd}'), '/c taskkill /IM {#MyAppExeName} /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   // Unlike "sc stop", this waits until it has really stopped and let go of its files.
   Exec(ExpandConstant('{sys}\net.exe'), 'stop {#MyServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function StartsWithWindows: Boolean;
+begin
+  Result := RegValueExists(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', '{#MyAppName}');
 end;
 
 function InitializeSetup(): Boolean;

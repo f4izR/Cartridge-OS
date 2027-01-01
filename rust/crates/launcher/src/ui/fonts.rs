@@ -3,7 +3,6 @@ use std::sync::{Arc, OnceLock};
 
 const SEMIBOLD: &str = "semibold";
 const BOLD: &str = "bold";
-const BLACK: &str = "black";
 const LIGHT: &str = "light";
 const ICONS: &str = "icons";
 
@@ -23,7 +22,6 @@ pub fn definitions() -> FontDefinitions {
             load("regular", "segoeui.ttf");
             load(SEMIBOLD, "seguisb.ttf");
             load(BOLD, "segoeuib.ttf");
-            load(BLACK, "seguibl.ttf");
             load(LIGHT, "segoeuil.ttf");
             load(ICONS, "segmdl2.ttf");
             load("symbols", "seguisym.ttf");
@@ -41,7 +39,7 @@ pub fn definitions() -> FontDefinitions {
                 fonts.families.insert(family, list);
             };
             family(FontFamily::Proportional, "regular");
-            for name in [SEMIBOLD, BOLD, BLACK, LIGHT, ICONS] {
+            for name in [SEMIBOLD, BOLD, LIGHT, ICONS] {
                 family(FontFamily::Name(name.into()), name);
             }
             fonts
@@ -57,9 +55,6 @@ pub fn semibold(size: f32) -> FontId {
 }
 pub fn bold(size: f32) -> FontId {
     named(BOLD, size)
-}
-pub fn black(size: f32) -> FontId {
-    named(BLACK, size)
 }
 pub fn light(size: f32) -> FontId {
     named(LIGHT, size)

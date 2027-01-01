@@ -3,6 +3,7 @@
 pub mod icon;
 pub mod process;
 pub mod shell;
+pub mod startup;
 pub mod system;
 pub mod tray;
 pub mod windowing;

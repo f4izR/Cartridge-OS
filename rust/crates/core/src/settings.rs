@@ -17,12 +17,14 @@ pub struct AppSettings {
     pub tab_switch_sound_enabled: bool,
     pub screen_saver_enabled: bool,
     pub screen_saver_inactivity_minutes: u32,
-    pub screen_saver_volume: f64,
-    pub screen_saver_images_folder: Option<String>,
-    pub screen_saver_music_folder: Option<String>,
+    /// Off: the launcher closes again when Windows starts it at sign-in.
+    pub start_with_windows: bool,
     pub steam_grid_db_api_key_override: Option<String>,
     pub the_games_db_api_key_override: Option<String>,
     pub music_apps: Vec<MusicAppEntry>,
+    /// Whether the switch from the old blue default to pink has been made. Files from before it lack this.
+    #[serde(default)]
+    pub pink_default_applied: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,8 +40,8 @@ impl Default for AppSettings {
             home_carousel_auto_cycle_enabled: true,
             fullscreen_enabled: true,
             home_show_all_games: true,
-            theme_accent_color1: "#51E7ED".into(),
-            theme_accent_color2: "#168DDC".into(),
+            theme_accent_color1: "#FF5C9E".into(),
+            theme_accent_color2: "#D81F66".into(),
             scan_directories: Vec::new(),
             storage_drive_letter: None,
             navigation_sound_enabled: true,
@@ -47,12 +49,11 @@ impl Default for AppSettings {
             tab_switch_sound_enabled: true,
             screen_saver_enabled: true,
             screen_saver_inactivity_minutes: 1,
-            screen_saver_volume: 0.3,
-            screen_saver_images_folder: None,
-            screen_saver_music_folder: None,
+            start_with_windows: true,
             steam_grid_db_api_key_override: None,
             the_games_db_api_key_override: None,
             music_apps: Vec::new(),
+            pink_default_applied: true,
         }
     }
 }
@@ -64,10 +65,24 @@ impl AppSettings {
 
     /// A missing or corrupt file means defaults, never a crash.
     pub fn load_from(path: &Path) -> Self {
-        std::fs::read_to_string(path)
+        let mut settings: Self = std::fs::read_to_string(path)
             .ok()
             .and_then(|json| serde_json::from_str(json.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        settings.apply_pink_default();
+        settings
+    }
+
+    /// Every older file names the blue that used to be the default, picked or not. Once only, so that blue
+    /// can still be chosen afterwards.
+    fn apply_pink_default(&mut self) {
+        let is = |color: &str, old: &str| color.eq_ignore_ascii_case(old);
+        if !self.pink_default_applied && is(&self.theme_accent_color1, "#51E7ED") && is(&self.theme_accent_color2, "#168DDC") {
+            let default = Self::default();
+            self.theme_accent_color1 = default.theme_accent_color1;
+            self.theme_accent_color2 = default.theme_accent_color2;
+        }
+        self.pink_default_applied = true;
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -102,10 +117,26 @@ mod tests {
         assert_eq!(s.theme_accent_color1, "#B389F9");
         assert_eq!(s.scan_directories, ["C:\\Games"]);
         assert_eq!(s.screen_saver_inactivity_minutes, 10);
-        assert_eq!(s.screen_saver_volume, 1.0);
+        assert!(s.start_with_windows, "starts with Windows as before");
         assert_eq!(s.steam_grid_db_api_key_override.as_deref(), Some("abc"));
         assert_eq!(s.music_apps[0].name, "Spotify");
         assert!(s.navigation_sound_enabled, "absent properties keep their defaults");
+    }
+
+    #[test]
+    fn the_old_default_colour_changes_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let load = |json: &str| {
+            std::fs::write(&path, json).unwrap();
+            AppSettings::load_from(&path)
+        };
+        assert_eq!(load(r##"{"ThemeAccentColor1":"#51E7ED","ThemeAccentColor2":"#168DDC"}"##).theme_accent_color1, "#FF5C9E");
+        assert_eq!(load(r##"{"ThemeAccentColor1":"#B389F9","ThemeAccentColor2":"#6C3CE9"}"##).theme_accent_color1, "#B389F9");
+
+        let blue = AppSettings { theme_accent_color1: "#51E7ED".into(), theme_accent_color2: "#168DDC".into(), ..Default::default() };
+        blue.save_to(&path).unwrap();
+        assert_eq!(AppSettings::load_from(&path), blue, "blue chosen afterwards stays");
     }
 
     #[test]
@@ -114,7 +145,7 @@ mod tests {
         let path = dir.path().join("sub").join("settings.json");
         assert_eq!(AppSettings::load_from(&path), AppSettings::default());
 
-        let changed = AppSettings { screen_saver_volume: 0.75, ..Default::default() };
+        let changed = AppSettings { start_with_windows: false, ..Default::default() };
         changed.save_to(&path).unwrap();
         changed.save_to(&path).unwrap();
         assert_eq!(AppSettings::load_from(&path), changed);

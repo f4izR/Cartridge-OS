@@ -12,8 +12,8 @@ use windows::Win32::Security::{
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ,
-    RRF_RT_REG_SZ,
+    RegCloseKey, RegDeleteKeyValueW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY, KEY_READ, REG_SZ,
+    RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -129,6 +129,28 @@ pub fn registry_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
         .ok()?;
     }
     Some(value)
+}
+
+/// The start of a short binary value.
+pub fn registry_bytes(root: HKEY, key: &str, name: &str) -> Option<Vec<u8>> {
+    let mut buffer = vec![0u8; 64];
+    let mut bytes = buffer.len() as u32;
+    let (key, name) = (HSTRING::from(key), HSTRING::from(name));
+    unsafe { RegGetValueW(root, &key, &name, RRF_RT_REG_BINARY, None, Some(buffer.as_mut_ptr().cast()), Some(&mut bytes)) }.ok().ok()?;
+    buffer.truncate(bytes as usize);
+    Some(buffer)
+}
+
+/// Writes text under HKEY_CURRENT_USER.
+pub fn set_user_string(key: &str, name: &str, value: &str) -> windows::core::Result<()> {
+    let text = wide(value);
+    let size = (text.len() * 2) as u32;
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), REG_SZ.0, Some(text.as_ptr().cast()), size) }.ok()
+}
+
+/// Removes a value under HKEY_CURRENT_USER, if it is there.
+pub fn remove_user_value(key: &str, name: &str) {
+    let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name)) };
 }
 
 pub fn registry_subkeys(root: HKEY, key: &str) -> Vec<String> {

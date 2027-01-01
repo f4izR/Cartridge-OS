@@ -12,7 +12,7 @@ use crate::services::updates;
 use crate::ui::launching::{Backdrop, Launching};
 use crate::ui::modals::Modal;
 use crate::ui::overlay::{self, Overlay};
-use crate::ui::saver::{playlist, Saver};
+use crate::ui::saver::Saver;
 use crate::ui::splash::{self, Splash};
 use crate::ui::{Cmd, State};
 use crate::window::{covering, Host};
@@ -519,7 +519,6 @@ impl App {
             saver.main.1.leave();
             saver.main.0.repaint();
             saver.blanks.clear();
-            self.model.sound.stop_music();
         }
     }
 
@@ -584,15 +583,12 @@ impl App {
                         .with_skip_taskbar(true)
                         .with_window_level(WindowLevel::AlwaysOnTop)
                 };
-                let settings = &self.model.settings;
-                let saver = Saver::new(settings.screen_saver_images_folder.as_deref());
+                let saver = Saver::new(&self.model.library);
                 let main = (Host::new(event_loop, cover(monitor))?, saver);
                 let mut blanks = Vec::new();
                 for other in event_loop.available_monitors().filter(|m| m.position() != monitor.0) {
                     blanks.push(Host::new(event_loop, cover((other.position(), other.size())))?);
                 }
-                let music = playlist(settings.screen_saver_music_folder.as_deref(), "ScreenSaver/Sound", &["mp3", "wav"]);
-                self.model.sound.start_music(music, settings.screen_saver_volume as f32);
                 self.saver = Some(SaverWindows { main, blanks, mouse: None });
             }
         }
@@ -612,9 +608,12 @@ impl App {
             self.launcher = Some((host, state));
             self.run_commands(commands);
         } else if let Some((host, view)) = self.splash.as_mut().filter(|(host, _)| is(host)) {
-            let mut done = false;
-            host.draw(|ctx| done = view.show(ctx));
-            if done && self.launcher.is_none() && self.requests.is_empty() {
+            let mut event = splash::Event::None;
+            host.draw(|ctx| event = view.show(ctx));
+            if event == splash::Event::Landed {
+                self.model.sound.play(Clip::Insert);
+            }
+            if event == splash::Event::Done && self.launcher.is_none() && self.requests.is_empty() {
                 self.requests.push(Request::Launcher);
             }
         } else if let Some((host, view)) = self.launching.as_mut().filter(|(host, _)| is(host)) {
@@ -638,7 +637,7 @@ impl App {
             if is(&saver.main.0) {
                 let (host, view) = &mut saver.main;
                 let mut done = false;
-                let first = host.draw(|ctx| done = view.show(ctx, &self.model.decoding, &self.ui));
+                let first = host.draw(|ctx| done = view.show(ctx, &mut self.model));
                 if first {
                     host.window.focus_window();
                 }

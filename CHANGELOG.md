@@ -21,6 +21,22 @@ here.
 
 ## [Unreleased]
 
+## [1.4.0] - 2027-01-01
+
+### Added
+- A new logo: a pink game cartridge, used for the app icon, the header and everywhere else.
+- A new startup animation: the cartridge drops into its console, clicks and lights up.
+- Start with Windows can be turned on and off in Settings, under General.
+
+### Changed
+- Pink is the new default accent color. If you were on the old blue default, it changes once; pick Cyan in
+  Settings to go back. Any other color you chose stays.
+- A new screen saver: your games' own artwork behind the clock, with what you played last and the music that's on.
+
+### Removed
+- The screen saver's built-in photos and music, and the folder and volume settings for them. The
+  download is 7 MB instead of 47 MB.
+
 ## [1.3.1] - 2026-12-31
 
 ### Added

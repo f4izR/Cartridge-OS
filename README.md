@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="src/CartridgeOS.Launcher/Assets/logo-with-name.png">
-    <img src="docs/images/logo-for-light.png" width="340" alt="Cartridge OS logo">
+    <img src="docs/images/logo-for-light.png" width="420" alt="Cartridge OS logo">
   </picture>
 </p>
 
@@ -26,7 +26,7 @@
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6" alt="For Windows 10 and 11">
 </p>
 
-![The Cartridge OS home screen: a row of games over fullscreen artwork, with a music player](docs/images/cartridge-os-home.jpg)
+![The Cartridge OS home screen: a row of games over fullscreen artwork](docs/images/cartridge-os-home.jpg)
 
 **Cartridge OS is a free game launcher that turns a Windows PC into a console for the couch.** It finds the games you already have, whichever store they came from, and lets you browse and start them with an Xbox or PlayStation controller. No account needed.
 
@@ -39,7 +39,7 @@
 - **Music on the home screen.** See what's playing, pause and skip. With Spotify Premium you can also browse your playlists and search.
 - **Your playtime.** Time played, last played, and a Continue button for your latest game.
 - **Updates itself.** New versions download in the background and install when you choose.
-- **Your colours, sounds and screen saver.** A photo slideshow with music and a clock when you're away.
+- **Your colours, sounds and screen saver.** When you're away, your games' artwork drifts behind a clock, with your latest games and the music that's on.
 - **Private.** Your library stays on your PC. See the [Privacy Policy](PRIVACY.md).
 
 | Library | Recently Played |

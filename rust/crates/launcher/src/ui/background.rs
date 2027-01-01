@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 const DEBOUNCE: Duration = Duration::from_millis(120);
 const FADE: f32 = 0.25;
 const SCRIM: Color32 = Color32::from_rgb(0x0E, 0x14, 0x20);
-const ZOOM: f32 = 1.08;
+pub const ZOOM: f32 = 1.08;
 const PAN_SECONDS: f32 = 48.0;
 
 #[derive(Clone, PartialEq)]
@@ -126,7 +126,7 @@ impl Background {
 }
 
 /// Shifts the visible part of a zoomed picture within its slack, so it never leaves the image.
-fn pan(uv: Rect, seconds: f32) -> Rect {
+pub fn pan(uv: Rect, seconds: f32) -> Rect {
     let slack = vec2((1.0 - uv.width()) / 2.0, (1.0 - uv.height()) / 2.0);
     let amplitude = vec2(slack.x.min(0.04 * uv.width()), slack.y.min(0.04 * uv.height()));
     let offset = vec2(

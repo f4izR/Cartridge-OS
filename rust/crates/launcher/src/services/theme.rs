@@ -1,10 +1,11 @@
 use egui::Color32;
 
-pub const DEFAULT_ACCENT1: &str = "#51E7ED";
-pub const DEFAULT_ACCENT2: &str = "#168DDC";
+pub const DEFAULT_ACCENT1: &str = "#FF5C9E";
+pub const DEFAULT_ACCENT2: &str = "#D81F66";
 
-pub const PRESETS: [(&str, &str, &str); 6] = [
-    ("Default Cyan", DEFAULT_ACCENT1, DEFAULT_ACCENT2),
+pub const PRESETS: [(&str, &str, &str); 7] = [
+    ("Default Pink", DEFAULT_ACCENT1, DEFAULT_ACCENT2),
+    ("Cyan", "#51E7ED", "#168DDC"),
     ("Violet", "#B389F9", "#6C3CE9"),
     ("Crimson", "#FF6B81", "#C81E4A"),
     ("Emerald", "#52E7A6", "#0E9C64"),

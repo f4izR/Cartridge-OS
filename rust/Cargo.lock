@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "cartridge-core"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "cartridge-launcher"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "cartridge-core",
  "chrono",
@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "cartridge-service"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "cartridge-core",
  "serde",

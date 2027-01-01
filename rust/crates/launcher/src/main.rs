@@ -35,6 +35,10 @@ fn main() -> ExitCode {
         _ => {}
     }
 
+    if first.as_deref() == Some(platform::startup::SIGN_IN) && !cartridge_core::AppSettings::load().start_with_windows {
+        return ExitCode::SUCCESS;
+    }
+
     let Some(_instance) = platform::system::SingleInstance::acquire(instance_mutex()) else {
         // Already running: have that one come to the front.
         ipc::send(app::launcher_pipe(), &PipeRequest::new("ShowLauncher"));

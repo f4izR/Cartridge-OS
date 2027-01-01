@@ -2,6 +2,7 @@ use super::modals::{ColorSlot, Modal};
 use super::widgets::{vertical_gradient, ButtonStyle, Kit};
 use super::{fade_out, fonts, page_heading, Cmd, Layout, State};
 use crate::model::Model;
+use crate::platform::startup;
 use crate::services::theme::{self, parse_hex, PRESETS};
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui};
 
@@ -10,7 +11,8 @@ const TAB_HEIGHT: f32 = 44.0;
 /// Longer lines than this are hard to read.
 const PAGE_WIDTH: f32 = 640.0;
 const RING: f32 = 6.0;
-const TABS: [(&str, &str); 8] = [
+const TABS: [(&str, &str); 9] = [
+    ("\u{E713}", "General"),
     ("\u{E8F1}", "Library"),
     ("\u{E80F}", "Home"),
     ("\u{E790}", "Theme"),
@@ -69,13 +71,14 @@ pub fn show(state: &mut State, ui: &mut Ui, model: &mut Model, layout: Layout, c
                 let kit = Kit { nav: &mut state.nav, icons: &mut state.icons, theme: model.theme, text: 15.0 };
                 let mut page = Page { kit, model, commands, open: None };
                 match tab {
-                    0 => page.library(ui),
-                    1 => page.home(ui),
-                    2 => page.theme(ui),
-                    3 => page.artwork(ui),
-                    4 => page.storage(ui),
-                    5 => page.sound(ui),
-                    6 => page.screen_saver(ui),
+                    0 => page.general(ui),
+                    1 => page.library(ui),
+                    2 => page.home(ui),
+                    3 => page.theme(ui),
+                    4 => page.artwork(ui),
+                    5 => page.storage(ui),
+                    6 => page.sound(ui),
+                    7 => page.screen_saver(ui),
                     _ => page.controls(ui),
                 }
                 if let Some(modal) = page.open {
@@ -111,6 +114,19 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
+    fn general(&mut self, ui: &mut Ui) {
+        heading(ui, "Startup");
+        let mut on = startup::is_on(&self.model.settings);
+        if self.kit.toggle(ui, "Start with Windows", 16.0, &mut on) {
+            match startup::set(&mut self.model.settings, on) {
+                Ok(()) => self.model.settings_changed(),
+                Err(error) => self.model.show_error(format!("Couldn't change this: {error}")),
+            }
+        }
+        ui.add_space(6.0);
+        description(ui, "Opens Cartridge OS by itself when you sign in to Windows.", 14.0);
+    }
+
     fn library(&mut self, ui: &mut Ui) {
         heading(ui, "Scan & Detect");
         action(ui, "Trusted Sources");
@@ -319,6 +335,7 @@ impl Page<'_> {
     fn screen_saver(&mut self, ui: &mut Ui) {
         const MINUTES: [u32; 6] = [1, 2, 5, 10, 15, 30];
         heading(ui, "Screen Saver");
+        description(ui, "Your games' artwork behind a clock, with what you played last and the music that's on.", 10.0);
         let mut changed = self.toggle(ui, "Enabled", "", |s| &mut s.screen_saver_enabled);
         ui.add_space(10.0);
         action(ui, "Start After");
@@ -330,41 +347,12 @@ impl Page<'_> {
             changed = true;
         }
         ui.add_space(16.0);
-        action(ui, "Volume");
-        changed |= self.kit.slider(ui, "volume", &mut self.model.settings.screen_saver_volume, 0.0..=1.0, 0.1, 280.0);
-        ui.add_space(16.0);
         if changed {
             self.model.settings_changed();
         }
-        self.folder(ui, "Images", "Uses the built-in photos by default. Point at your own folder to use only those instead.", "Choose a folder of images", |s| &mut s.screen_saver_images_folder);
-        self.folder(ui, "Music", "Uses the built-in tracks by default. Point at your own folder to use only those instead.", "Choose a folder of music", |s| &mut s.screen_saver_music_folder);
         if self.kit.button(ui, "Preview Now", PRIMARY) {
             self.commands.push(Cmd::PreviewScreenSaver);
         }
-    }
-
-    fn folder(&mut self, ui: &mut Ui, name: &str, about: &str, prompt: &'static str, field: fn(&mut cartridge_core::AppSettings) -> &mut Option<String>) {
-        action(ui, name);
-        description(ui, about, 4.0);
-        let current = field(&mut self.model.settings).clone();
-        let shown = egui::RichText::new(current.as_deref().unwrap_or("Default")).font(fonts::regular(14.5)).color(theme::TEXT);
-        ui.label(shown);
-        ui.add_space(6.0);
-        ui.push_id(name, |ui| {
-            ui.horizontal(|ui| {
-                if self.kit.button(ui, "Browse…", ButtonStyle::Secondary) {
-                    self.model.pick_folder(prompt, move |app, folder| {
-                        *field(&mut app.model.settings) = Some(folder.to_string_lossy().into_owned());
-                        app.model.settings_changed();
-                    });
-                }
-                if self.kit.button(ui, "Use Default", ButtonStyle::Secondary) && current.is_some() {
-                    *field(&mut self.model.settings) = None;
-                    self.model.settings_changed();
-                }
-            });
-        });
-        ui.add_space(16.0);
     }
 
     fn controls(&mut self, ui: &mut Ui) {
