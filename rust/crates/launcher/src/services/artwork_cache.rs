@@ -114,7 +114,7 @@ pub fn purge(path: Option<&str>) {
     }
 }
 
-fn custom_dir() -> PathBuf {
+pub fn custom_dir() -> PathBuf {
     paths::artwork_cache().join("custom")
 }
 

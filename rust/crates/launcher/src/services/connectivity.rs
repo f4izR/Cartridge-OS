@@ -1,9 +1,9 @@
-use cartridge_core::artwork::http_agent;
-use std::time::Duration;
-use windows::Networking::Connectivity::NetworkInformation;
+//! Whether this PC is online, as Windows sees it. Nothing is sent to find out.
 
-const PROBE_URL: &str = "http://www.msftconnecttest.com/connecttest.txt";
-pub const PROBE_INTERVAL: Duration = Duration::from_secs(5);
+use std::time::Duration;
+use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
+
+pub const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Connection {
@@ -13,20 +13,14 @@ pub enum Connection {
     Other,
 }
 
-/// Asks the same page Windows itself uses to decide whether there is internet access.
-fn is_online() -> bool {
-    http_agent(Duration::from_secs(3)).get(PROBE_URL).call().is_ok()
-}
-
 pub fn current() -> Connection {
-    if !is_online() {
+    // No profile at all means not connected to anything.
+    let Ok(profile) = NetworkInformation::GetInternetConnectionProfile() else { return Connection::Offline };
+    if profile.GetNetworkConnectivityLevel().is_ok_and(|level| level != NetworkConnectivityLevel::InternetAccess) {
         return Connection::Offline;
     }
-    NetworkInformation::GetInternetConnectionProfile()
-        .and_then(|profile| profile.NetworkAdapter())
-        .and_then(|adapter| adapter.IanaInterfaceType())
-        .map(kind)
-        .unwrap_or(Connection::Other)
+    let adapter = profile.NetworkAdapter().and_then(|adapter| adapter.IanaInterfaceType());
+    adapter.map(kind).unwrap_or(Connection::Other)
 }
 
 fn kind(iana: u32) -> Connection {

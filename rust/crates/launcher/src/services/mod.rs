@@ -1,4 +1,5 @@
 pub mod artwork_cache;
+pub mod cleanup;
 pub mod connectivity;
 pub mod discord;
 pub mod discord_voice;

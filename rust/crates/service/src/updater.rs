@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-const LOG: &str = "service.log";
 const NOTE: &str = "update.json";
 const FILE_SHARE_READ: u32 = 1;
 /// No windows, no questions, and no restarting Windows.
@@ -37,6 +36,13 @@ pub fn default_folder() -> Option<PathBuf> {
         return Some(paths::data_dir().join("Updates"));
     }
     Some(std::env::current_exe().ok()?.parent()?.parent()?.join("Updates"))
+}
+
+/// Beside the updates, so it is easy to find and goes when the app is uninstalled.
+pub fn log(message: &str) {
+    if let Some(folder) = default_folder() {
+        paths::append_to(&folder.with_file_name("service.log"), message);
+    }
 }
 
 impl Updater {
@@ -69,7 +75,7 @@ impl Updater {
         std::thread::spawn(move || {
             let end = updater.run_download();
             if let UpdateState::Failed { version, message, .. } = &end {
-                paths::append_log(LOG, &format!("couldn't download version {version}: {message}"));
+                log(&format!("couldn't download version {version}: {message}"));
             }
             *updater.lock() = end;
         });
@@ -104,7 +110,7 @@ impl Updater {
         }
         let result = self.run_installer();
         if let Err(message) = &result {
-            paths::append_log(LOG, &format!("couldn't install the update: {message}"));
+            log(&format!("couldn't install the update: {message}"));
         }
         // If all goes well the new version finds out it is done. Until then it counts as not having worked.
         *state = found(&self.folder);
@@ -121,7 +127,7 @@ impl Updater {
         if !updates::hash_of(&file).map_err(|e| e.to_string())?.eq_ignore_ascii_case(&note.sha256) {
             return Err("the installer was changed after downloading".into());
         }
-        paths::append_log(LOG, &format!("installing version {}", note.version));
+        log(&format!("installing version {}", note.version));
         Command::new(&path).args(SILENT).spawn().map(|child| child.id()).map_err(|e| e.to_string())
     }
 }

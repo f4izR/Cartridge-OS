@@ -11,7 +11,7 @@ use crate::services::sound::{Clip, SoundPlayer};
 use crate::services::spotify::{self, Music, Spotify};
 use crate::services::theme::Theme;
 use crate::services::updates;
-use crate::services::{artwork_cache, connectivity, youtube};
+use crate::services::{artwork_cache, cleanup, connectivity, youtube};
 use crate::ui::modals::Modal;
 use cartridge_core::scanning::{self, standalone};
 use cartridge_core::updates::{UpdateInfo, UpdateState};
@@ -278,6 +278,9 @@ pub struct Model {
     pub recursive_scan: bool,
     pub drives: Vec<String>,
     pub storage: Storage,
+    /// What clearing the cache would free, once known.
+    pub cache_size: Option<u64>,
+    pub clearing: bool,
     /// A file dialog is up. Our own windows ignore the gamepad meanwhile.
     pub dialog_open: bool,
     pub dialog_parent: Option<isize>,
@@ -296,8 +299,7 @@ impl Model {
         let db = GameDatabase::open(paths::database())?;
         let mut settings = AppSettings::load();
         if settings.scan_directories.is_empty() {
-            settings.scan_directories =
-                standalone::program_files_dirs().iter().map(|d| d.to_string_lossy().into_owned()).collect();
+            settings.scan_directories = default_scan_directories();
             let _ = settings.save();
         }
         let media = Media::start({
@@ -372,6 +374,8 @@ impl Model {
             recursive_scan: false,
             drives: standalone::fixed_drives(),
             storage: Storage::default(),
+            cache_size: None,
+            clearing: false,
             dialog_open: false,
             dialog_parent: None,
             downloads: Pool::new("downloads", 3),
@@ -385,16 +389,12 @@ impl Model {
         model.library.selected = model.library.games.first().map(|t| t.game.id);
         model.library.rebuild_recent();
         model.refresh_storage();
-        for id in model.library.games.iter().map(|t| t.game.id).collect::<Vec<_>>() {
-            model.fetch_missing_artwork(id);
-        }
+        model.restore_pictures();
         if model.library.games.is_empty() {
             model.rescan_quietly();
         }
-        model.start_connectivity_probe();
-        let games = model.library.games.iter().map(|t| &t.game);
-        let pictures = games.flat_map(|g| [&g.artwork_path, &g.hero_image_path, &g.custom_background_path]).flatten().cloned();
-        let pictures: Vec<String> = pictures.collect();
+        model.follow_connection();
+        let pictures = model.pictures_in_use();
         model.decoding.run(move || artwork_cache::tidy(&pictures));
         Ok(model)
     }
@@ -490,6 +490,87 @@ impl Model {
         if let Err(error) = self.settings.save() {
             self.show_error(format!("Couldn't save settings: {error}"));
         }
+    }
+
+    // --- Making room ---
+
+    fn pictures_in_use(&self) -> Vec<String> {
+        let games = self.library.games.iter();
+        let paths = games.flat_map(|t| [&t.game.artwork_path, &t.game.hero_image_path, &t.game.custom_background_path, t.previous_artwork.as_ref().unwrap_or(&None)]);
+        paths.flatten().cloned().collect()
+    }
+
+    /// Downloads what is missing, also for games whose pictures were deleted from our folder.
+    fn restore_pictures(&mut self) {
+        let gone = |path: &Option<String>| {
+            path.as_deref().map(Path::new).is_some_and(|p| p.starts_with(paths::data_dir()) && !p.exists())
+        };
+        for tile in &mut self.library.games {
+            let game = &mut tile.game;
+            if gone(&game.artwork_path) {
+                game.artwork_path = None;
+                let _ = self.db.update_artwork_path(game.id, None);
+            }
+            if gone(&game.hero_image_path) {
+                game.hero_image_path = None;
+                let _ = self.db.update_hero_image_path(game.id, None);
+            }
+            if gone(&game.custom_background_path) {
+                game.custom_background_path = None;
+                let _ = self.db.update_custom_background_path(game.id, None);
+            }
+            if tile.previous_artwork.as_ref().is_some_and(gone) {
+                tile.previous_artwork = None;
+            }
+        }
+        self.heroes_tried.clear();
+        for id in self.library.games.iter().map(|t| t.game.id).collect::<Vec<_>>() {
+            self.fetch_missing_artwork(id);
+        }
+    }
+
+    pub fn measure_cache(&self) {
+        let (pictures, ui) = (self.pictures_in_use(), self.ui.clone());
+        self.background(move || {
+            let size = cleanup::size(&pictures);
+            ui.post(move |app| app.model.cache_size = Some(size));
+        });
+    }
+
+    pub fn clear_cache(&mut self) {
+        if std::mem::replace(&mut self.clearing, true) {
+            return;
+        }
+        let (pictures, ui) = (self.pictures_in_use(), self.ui.clone());
+        self.background(move || {
+            let freed = cleanup::clear(&pictures);
+            ui.post(move |app| {
+                let model = &mut app.model;
+                model.clearing = false;
+                model.cache_size = Some(0);
+                model.songs.clear();
+                model.restore_pictures();
+                model.show_status(format!("Freed {}.", cleanup::label(freed)));
+            });
+        });
+    }
+
+    /// As it was when new, apart from the games, their playtime and the pictures picked for them.
+    pub fn reset(&mut self) {
+        self.spotify.sign_out();
+        self.discord.sign_out();
+        // How the window is open right now doesn't change until the next start.
+        let fullscreen_enabled = self.settings.fullscreen_enabled;
+        self.settings = AppSettings { fullscreen_enabled, scan_directories: default_scan_directories(), ..Default::default() };
+        self.scan_directory = self.settings.scan_directories.first().cloned();
+        self.recursive_scan = false;
+        self.settings_changed();
+        self.refresh_storage();
+        self.clear_cache();
+    }
+
+    pub fn open_data_folder(&mut self) {
+        self.open_url(&paths::data_dir().to_string_lossy());
     }
 
     pub fn add_scan_directory(&mut self, directory: &str) {
@@ -1064,7 +1145,7 @@ impl Model {
         }
     }
 
-    fn start_connectivity_probe(&self) {
+    fn follow_connection(&self) {
         let ui = self.ui.clone();
         let _ = std::thread::Builder::new().name("connectivity".into()).spawn(move || {
             let mut known = connectivity::Connection::Other;
@@ -1074,10 +1155,14 @@ impl Model {
                     known = connection;
                     ui.post(move |app| app.model.connection = connection);
                 }
-                std::thread::sleep(connectivity::PROBE_INTERVAL);
+                std::thread::sleep(connectivity::CHECK_INTERVAL);
             }
         });
     }
+}
+
+fn default_scan_directories() -> Vec<String> {
+    standalone::program_files_dirs().iter().map(|d| d.to_string_lossy().into_owned()).collect()
 }
 
 const EXECUTABLES: (&str, &[&str]) = ("Executable", &["exe"]);

@@ -50,17 +50,18 @@ const RELEASE_WORDS: &[&str] = &[
     "flt", "goldberg", "multi", "portable", "gog", "x64", "x86", "build", "update",
 ];
 
-/// Names to look a game up by online, most trusted first: its title, the folders it is installed in, and
-/// the title with run-together words pulled apart.
+/// Names to look a game up by online, most trusted first: its title, the folder it is installed in, and
+/// the title with run-together words pulled apart. These leave the PC, so never a folder further up, which
+/// says more about the user than the game, nor the one named after them.
 pub fn search_names(title: &str, executable_path: &str) -> Vec<String> {
     let mut names = vec![title.to_owned()];
     let on_disk = !executable_path.contains("://") && executable_path.as_bytes().get(1) == Some(&b':');
     if on_disk {
         let folders: Vec<&str> = executable_path.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
-        // Without the drive and the exe itself. Deeper than three levels it is about the disk, not the game.
         let folders = folders.get(1..folders.len().saturating_sub(1)).unwrap_or_default();
-        let named = folders.iter().rev().filter(|f| !is_wrapper_folder(f));
-        names.extend(named.take(3).take_while(|f| !contains_ignore_case(SHELF_FOLDER_NAMES, f)).map(|f| without_release_words(f)));
+        let personal = if folders.first().is_some_and(|f| f.eq_ignore_ascii_case("users")) { 2 } else { 0 };
+        let own = folders.iter().skip(personal).rev().find(|f| !is_wrapper_folder(f));
+        names.extend(own.filter(|f| !contains_ignore_case(SHELF_FOLDER_NAMES, f)).map(|f| without_release_words(f)));
     }
     names.push(words(title).join(" "));
     let mut unique: Vec<String> = Vec::new();
@@ -173,9 +174,12 @@ mod tests {
     #[test]
     fn names_to_search_for() {
         let path = r"D:\Zolim\Assassin Creed Black Flag Resynced\ACBlackFlag.exe";
-        assert_eq!(search_names("ACBlackFlag", path), ["ACBlackFlag", "Assassin Creed Black Flag Resynced", "Zolim", "AC Black Flag"]);
+        assert_eq!(search_names("ACBlackFlag", path), ["ACBlackFlag", "Assassin Creed Black Flag Resynced", "AC Black Flag"]);
         let repack = r"D:\Games\Hollow.Knight.v1.5-CODEX\bin\x64\hk.exe";
         assert_eq!(search_names("hk", repack), ["hk", "Hollow Knight"]);
+        assert_eq!(search_names("X", r"C:\Users\Jane Doe\x.exe"), ["X"], "nobody's name");
+        assert_eq!(search_names("X", r"C:\Users\Jane Doe\bin\x.exe"), ["X"]);
+        assert_eq!(search_names("X", r"C:\Users\Jane Doe\Private\Hades\x.exe"), ["X", "Hades"]);
         assert_eq!(search_names("Hades", r"C:\Program Files\Hades [FitGirl Repack]\Hades.exe"), ["Hades"]);
         assert_eq!(search_names("Fall Guys", "steam://rungameid/1"), ["Fall Guys"]);
         assert_eq!(search_names("X", r"D:\x.exe"), ["X"]);

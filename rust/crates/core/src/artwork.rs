@@ -88,7 +88,7 @@ impl Source {
     }
 }
 
-fn cache_dir() -> PathBuf {
+pub fn cache_dir() -> PathBuf {
     paths::artwork_cache().join("downloaded")
 }
 

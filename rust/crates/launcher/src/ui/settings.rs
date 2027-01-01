@@ -5,6 +5,8 @@ use super::{fade_out, fonts, page_heading, Cmd, Layout, State};
 use crate::model::Model;
 use crate::platform::startup;
 use crate::services::spotify::{self, Status, DASHBOARD, REDIRECT};
+use crate::services::cleanup;
+use crate::services::connectivity::Connection;
 use crate::services::theme::{self, parse_hex, PRESETS};
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui};
 use std::time::Instant;
@@ -14,8 +16,9 @@ const TAB_HEIGHT: f32 = 44.0;
 /// Longer lines than this are hard to read.
 const PAGE_WIDTH: f32 = 640.0;
 const RING: f32 = 6.0;
-/// Where the music page is in the list.
+/// Where these pages are in the list.
 pub const MUSIC: usize = 3;
+const STORAGE: usize = 6;
 const TABS: [(&str, &str); 10] = [
     ("\u{E713}", "General"),
     ("\u{E8F1}", "Library"),
@@ -90,6 +93,9 @@ pub fn show(state: &mut State, ui: &mut Ui, model: &mut Model, layout: Layout, c
     if state.settings_shown.0 != tab {
         state.settings_shown = (tab, Instant::now());
         model.tab_sound();
+        if tab == STORAGE {
+            model.measure_cache();
+        }
     }
     egui::ScrollArea::vertical().id_salt(("settings page", tab)).auto_shrink(false).show(&mut ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
@@ -108,7 +114,7 @@ pub fn show(state: &mut State, ui: &mut Ui, model: &mut Model, layout: Layout, c
                     MUSIC => page.music(ui),
                     4 => page.theme(ui),
                     5 => page.artwork(ui),
-                    6 => page.storage(ui),
+                    STORAGE => page.storage(ui),
                     7 => page.sound(ui),
                     8 => page.screen_saver(ui),
                     _ => page.controls(ui),
@@ -406,6 +412,26 @@ impl Page<'_> {
             self.model.settings.storage_drive_letter = Some(self.model.drives[i].clone());
             self.model.settings_changed();
             self.model.refresh_storage();
+        }
+        ui.add_space(16.0);
+
+        heading(ui, "Make Room");
+        let clearing = self.model.clearing;
+        let size = self.model.cache_size.map(cleanup::label).unwrap_or_default();
+        // Without a connection the covers would stay away.
+        let online = self.model.connection != Connection::Offline;
+        let about = if online { "Deletes downloaded pictures, game information and logs. Covers of your games are downloaded again." } else { "Needs the internet, to download the covers of your games again." };
+        if self.kit.action_row(ui, "Clear Cache", about, if clearing { "Clearing…" } else { &size }, online && !clearing) {
+            self.model.clear_cache();
+        }
+        if self.kit.action_row(ui, "Open Data Folder", &cartridge_core::paths::data_dir().to_string_lossy(), "", true) {
+            self.model.open_data_folder();
+        }
+        ui.add_space(16.0);
+
+        heading(ui, "Start Over");
+        if self.kit.action_row(ui, "Reset Cartridge OS", "Every setting back to its default, signed out, and the cache cleared. Your games and playtime stay.", "", !clearing) {
+            self.open = Some(Modal::ConfirmReset);
         }
     }
 

@@ -92,6 +92,35 @@ All in **Settings → Library**:
 
 Closing the window keeps Cartridge OS in the tray beside the clock. Right-click the icon there to exit completely.
 
+## Where everything is
+
+| What | Folder |
+|---|---|
+| The app (about 20 MB) | `C:\Program Files\Cartridge OS`, unless you chose another folder when installing |
+| Your library, settings and pictures | `%LOCALAPPDATA%\CartridgeOS`, which is `C:\Users\<you>\AppData\Local\CartridgeOS` |
+
+To open the second one, use **Settings → Storage → Open Data Folder**, or paste the path into the address bar of File Explorer. In it:
+
+| File or folder | What it is | Can I delete it? |
+|---|---|---|
+| `ArtworkCache\downloaded`, and the pictures directly in `ArtworkCache` | Covers and backgrounds | Yes, they are downloaded again |
+| `ArtworkCache\custom` | Pictures you picked for games | Only if you don't want them any more |
+| `GameInfo` | Descriptions for the game pages | Yes |
+| Files ending in `.log` | Notes for finding problems | Yes |
+| `settings.json` | Your settings | Yes, that resets them |
+| `discord.dat`, `spotify.dat` | Your sign-ins, encrypted | Yes, that signs you out |
+| `games.db` | **Your library and playtime** | Only to start from nothing |
+
+**Running out of space?** **Settings → Storage → Clear Cache** deletes everything here that can be downloaded again, and shows how much that is. **Reset Cartridge OS** on the same page also puts every setting back to its default. Your games and playtime stay. To delete files by hand, exit Cartridge OS first: right-click its icon beside the clock.
+
+Uninstalling removes the app, but keeps your data folder in case you come back.
+
+## The background service
+
+Task Manager shows a **Cartridge OS Service**. It downloads and installs new versions. Programs in `C:\Program Files` can only be replaced with administrator rights, so without it, Windows would ask for your permission at every update.
+
+It starts with Windows and then waits, using next to no memory and no processor time, until the app asks it for an update. It doesn't open your library or settings, and contacts only GitHub. You can turn it off in Windows' **Services** app. You then install updates yourself.
+
 ## FAQ
 
 ### Is Cartridge OS free?
@@ -111,6 +140,9 @@ No. It only shows and starts the games already on your PC.
 
 ### A game is missing. What can I do?
 Try **Find More Games**, or choose **Add a Game** and pick its program. GOG, Ubisoft Connect, EA App, Battle.net and Xbox games are harder to detect than Steam, Epic and Riot ones.
+
+### What does it send to the internet?
+The name or Steam ID of a game, to find its cover, description and updates. Never your Steam account, playtime or achievements. We have no servers and collect nothing. If Discord is running, it is told what you play, as with other games; you can turn that off in Discord. The [Privacy Policy](PRIVACY.md) lists every request.
 
 ### Why doesn't the overlay show in my game?
 Games in exclusive fullscreen draw over everything else. Switch the game to borderless or windowed mode.

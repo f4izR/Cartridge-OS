@@ -21,6 +21,8 @@ here.
 
 ## [Unreleased]
 
+## [1.5.0] - 2027-01-01
+
 ### Added
 - A page about every game: press Down on Home. Your Steam achievements, the developer's latest updates, screenshots, and
   trailers that play inside Cartridge OS. Works for games from other stores too. Can be turned off in Settings.
@@ -29,6 +31,7 @@ here.
   game asks whether to close the first.
 - The Xbox or PS button opens Cartridge OS from the desktop, and goes back to the running game. Can be turned off.
 - LT and RT (Home and End) jump to the first and last game. The right stick left and right (P and N) skips songs.
+- Settings, under Storage: clear the cache, open the data folder, or reset Cartridge OS. Your games and playtime stay.
 - The songs of a YouTube Music playlist are listed in the music panel, to start from any of them.
 - Home shows the Discord call you're in, above the music player: who is there and who is talking, with buttons to
   mute, deafen and leave.
@@ -52,6 +55,11 @@ here.
   is what you see.
 
 ### Fixed
+- Privacy: looking up a game could send the names of up to three folders it was in, and with them your Windows user name.
+  Now it is the game's own folder at most, and never your user name.
+- Privacy: the app no longer contacts a Microsoft page every few seconds to see whether you are online. It asks Windows.
+- Privacy: the background service no longer keeps a library of its own. It only installs updates.
+- Covers come back if their folder was deleted.
 - After going back to Cartridge OS from a game's overlay, the game kept the keyboard and controller.
 - The "Updating" screen had no logo on most PCs.
 - Some emoji in names showed as little boxes.

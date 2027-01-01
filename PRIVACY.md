@@ -8,7 +8,7 @@ Cartridge OS is a game launcher for Windows, made by the developer of [f4izR/Car
 
 ## What is stored on your PC
 
-Everything is in `%LOCALAPPDATA%\CartridgeOS`:
+Everything about you is in `%LOCALAPPDATA%\CartridgeOS`. The [README](README.md#where-everything-is) lists what each file and folder there is.
 
 - **Your library:** game names, where they are installed, launch options, artwork, when you last played and for how long.
 - **Your settings**, including any artwork API keys and YouTube Music playlists you add.
@@ -20,23 +20,39 @@ To show your achievements, the app reads the files the Steam app keeps on your P
 
 To find your games, the app looks at other game launchers' files, installed programs, and folders on your PC. That list stays on your PC, apart from the names used to look up artwork and information, described below.
 
+## The background service
+
+The installer adds a small Windows service, shown in Task Manager as **Cartridge OS Service**. Its one job is to download and install new versions of Cartridge OS, which needs administrator rights that the app itself doesn't have. It waits until the app asks, and then contacts only GitHub.
+
+It never opens your library, settings or sign-ins, doesn't watch what you do, and sends nothing about you. Downloaded updates and its own log, which holds only version numbers and errors, are in the folder Cartridge OS is installed in.
+
 ## What is sent to other services
 
 Any service the app contacts can see your IP address, as with any website.
 
 | Service | Why | What is sent |
 |---|---|---|
-| Steam's store, news and image servers | Artwork for your games, also those from other stores. When you open a game's page: its description, updates, screenshots and trailers | The game's Steam ID, or its name and, when that isn't enough, the names of up to three folders it is installed in |
-| Wikipedia | A description, when you open the page of a game Steam doesn't have | The game's name |
-| [SteamGridDB](https://www.steamgriddb.com) and [TheGamesDB](https://thegamesdb.net) | Artwork Steam doesn't have | The game's name or Steam ID, an API key, and, when the name isn't enough, the names of up to three folders the game is installed in |
-| Microsoft's connection test page | Showing whether you are online | A plain request every few seconds while the app is running |
-| GitHub | Checking for and downloading updates | A plain request |
+| Steam's store, news and image servers | Artwork for your games, also those from other stores. When you open a game's page: its description, updates, screenshots and trailers | The game's Steam ID, or its name and, when that isn't enough, the name of the folder it is in |
+| Wikipedia | A description, when you open the page of a game Steam doesn't have | The game's name, or the name of the folder it is in |
+| [SteamGridDB](https://www.steamgriddb.com) and [TheGamesDB](https://thegamesdb.net) | Artwork Steam doesn't have | The game's name or Steam ID, an API key, and, when the name isn't enough, the name of the folder the game is in |
+| GitHub | Checking for updates when the app starts and every four hours, and downloading them | A plain request |
 | Google Images | Only when you choose to search for artwork online | The game's name, opened in your browser |
 | Discord | See below | See below |
 | Spotify | Only if you connect it, see below | See below |
 | YouTube | Only if you add a playlist or open one, see below | See below |
 
-None of these requests contain your name or an account. You can turn game pages off in **Settings → Home**. Nothing about a game's description, updates, pictures or trailers is then asked for.
+Requests for artwork, game information and updates contain no account, Windows user name, playtime or achievements. They only say that they come from Cartridge OS. Covers are asked for one game at a time, but as with any website, a service could tell from your IP address that the requests belong together, and so which games you have. The app never adds your user name or the folders further up, but a name you gave a game yourself is sent as you wrote it.
+
+### What opening a game's page does
+
+1. **Is it a Steam game?** The app knows from your library on this PC. It doesn't ask Steam who you are, and doesn't sign in to or look at your Steam account online.
+2. **Its store page.** The app asks Steam for the public page of that game, by its Steam ID. For a game from elsewhere, it first searches Steam's store for the name.
+3. **Its announcements,** from Steam's public news, by the same ID.
+4. **Pictures and trailers** on that page, from Steam's servers. Trailers only when you play them.
+5. **Your achievements,** from the files Steam keeps on your PC. Only their small icons come from Steam's servers.
+6. **Wikipedia,** only if Steam doesn't have the game.
+
+The answers in steps 2 and 6 are kept on your PC for a week. To turn all of this off, switch off **Game Pages** in **Settings → Home**. Covers and backgrounds are still downloaded then.
 
 ## Discord
 
@@ -64,7 +80,12 @@ If you connect Spotify, the app asks Spotify for your recently played songs, you
 
 ## Deleting your data
 
-Uninstalling the app keeps your library, settings and sign-ins, so they are there if you install it again. To delete everything, close Cartridge OS and delete the folder `%LOCALAPPDATA%\CartridgeOS`. If you connected Discord or Spotify, also remove the app there as described above.
+**In the app,** under **Settings → Storage**:
+
+- **Clear Cache** deletes downloaded pictures, information about games, and logs.
+- **Reset Cartridge OS** does that too, puts every setting back to its default, and deletes your Discord and Spotify sign-ins, playlists and API keys from your PC. Your games, their playtime and the pictures you picked for them stay.
+
+**Everything:** uninstalling the app keeps your library, settings and sign-ins, so they are there if you install it again. To delete them, close Cartridge OS and delete the folder `%LOCALAPPDATA%\CartridgeOS`. If you connected Discord or Spotify, also remove the app there as described above.
 
 We hold no copy of your data, so there is nothing for us to delete or send you.
 

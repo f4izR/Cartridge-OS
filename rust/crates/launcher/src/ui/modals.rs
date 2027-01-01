@@ -54,6 +54,7 @@ pub enum Modal {
     GameMenu { id: i64, at: Option<Pos2> },
     Rename { id: i64, title: String, opened: bool },
     ConfirmRemove { id: i64 },
+    ConfirmReset,
     Color { slot: ColorSlot, color: Hsva, hex: String, rgb: [String; 3] },
     Crop(Box<Crop>),
     Scan(Scan),
@@ -124,6 +125,7 @@ impl Modal {
             Self::Reader(_) => 11,
             Self::Viewer(_) => 12,
             Self::Tour(_) => 13,
+            Self::ConfirmReset => 14,
         }
     }
 
@@ -187,7 +189,7 @@ impl Modal {
         let width = match self {
             Self::Power => POWER_WIDTH,
             Self::GameMenu { .. } => 300.0,
-            Self::Rename { .. } | Self::ConfirmRemove { .. } | Self::Update | Self::SwitchGame { .. } => 440.0,
+            Self::Rename { .. } | Self::ConfirmRemove { .. } | Self::ConfirmReset | Self::Update | Self::SwitchGame { .. } => 440.0,
             Self::Reader(_) => reader::WIDTH,
             Self::Viewer(_) | Self::Tour(_) => screen.width(),
             Self::Color { .. } => 284.0,
@@ -266,6 +268,7 @@ impl Modal {
             Self::GameMenu { id, .. } => game_menu(ui, kit, model, *id),
             Self::Rename { id, title, opened } => rename(ui, kit, model, *id, title, opened),
             Self::ConfirmRemove { id } => confirm_remove(ui, kit, model, *id),
+            Self::ConfirmReset => confirm_reset(ui, kit, model),
             Self::Color { slot, color, hex, rgb } => color_picker(ui, kit, model, *slot, color, hex, rgb),
             Self::Crop(crop) => crop.show(ui, kit, model),
             Self::Scan(scan) => scan.show(ui, kit, model),
@@ -481,6 +484,22 @@ fn confirm_remove(ui: &mut Ui, kit: &mut Kit, model: &mut Model, id: i64) -> Out
     match buttons(ui, kit, [("Remove", ButtonStyle::Solid(theme::ERROR)), ("Cancel", ButtonStyle::Secondary)]) {
         Some(0) => {
             model.remove_game(id);
+            Outcome::Close
+        }
+        Some(_) => Outcome::Close,
+        None => Outcome::Keep,
+    }
+}
+
+fn confirm_reset(ui: &mut Ui, kit: &mut Kit, model: &mut Model) -> Outcome {
+    dialog_title(ui, "Reset Cartridge OS");
+    ui.label(egui::RichText::new("Go back to how it was when new?").font(fonts::semibold(15.0)).color(theme::TEXT));
+    ui.add_space(8.0);
+    paragraph(ui, "Every setting goes back to its default. You are signed out of Spotify and Discord here, and your playlists, music apps and API keys are removed. Downloaded pictures, game information and logs are deleted.", 10.0);
+    paragraph(ui, "Your games, their playtime and the pictures you picked for them stay.", 18.0);
+    match buttons(ui, kit, [("Reset", ButtonStyle::Solid(theme::ERROR)), ("Cancel", ButtonStyle::Secondary)]) {
+        Some(0) => {
+            model.reset();
             Outcome::Close
         }
         Some(_) => Outcome::Close,

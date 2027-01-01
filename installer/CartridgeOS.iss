@@ -4,7 +4,7 @@
 ; start at user logon. Requires admin (Program Files + service install).
 
 #define MyAppName "Cartridge OS"
-#define MyAppVersion "1.4.0"
+#define MyAppVersion "1.5.0"
 #define MyAppExeName "CartridgeOS.Launcher.exe"
 #define MyServiceExeName "CartridgeOS.Service.exe"
 #define MyServiceName "CartridgeOS"
@@ -13,6 +13,8 @@
 AppId={{9F2C6B7E-9B7B-4C57-9F0A-9C6B6B0E7E2A}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+; What Windows shows as the setup file's own version. Without it that is 0.0.0.0.
+VersionInfoVersion={#MyAppVersion}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -39,6 +41,8 @@ Name: "autostart"; Description: "Start {#MyAppName} automatically when you sign 
 ; user made (library, settings, artwork) lives in %LOCALAPPDATA%\CartridgeOS and isn't touched.
 Type: filesandordirs; Name: "{app}\Launcher"
 Type: filesandordirs; Name: "{app}\Service"
+; Up to 1.4.0 the service kept its log and an empty library here, in the folder of the Windows system account.
+Type: filesandordirs; Name: "{sys}\config\systemprofile\AppData\Local\CartridgeOS"
 
 [Files]
 Source: "publish\Launcher\*"; DestDir: "{app}\Launcher"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -64,7 +68,7 @@ Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; Service: created stopped, given a restart-on-crash policy, then started. sc.exe is quoted with
 ; embedded quotes around binPath since the install path itself can contain spaces ("Program Files").
 Filename: "{sys}\sc.exe"; Parameters: "create {#MyServiceName} binPath= ""\""{app}\Service\{#MyServiceExeName}\"""" start= auto DisplayName= ""{#MyAppName} Service"""; Flags: runhidden; StatusMsg: "Registering {#MyAppName} service..."
-Filename: "{sys}\sc.exe"; Parameters: "description {#MyServiceName} ""Background service for {#MyAppName}."""; Flags: runhidden
+Filename: "{sys}\sc.exe"; Parameters: "description {#MyServiceName} ""Downloads and installs updates for {#MyAppName} when the app asks for it. Does nothing else."""; Flags: runhidden
 Filename: "{sys}\sc.exe"; Parameters: "failure {#MyServiceName} reset= 86400 actions= restart/60000/restart/60000/restart/60000"; Flags: runhidden
 Filename: "{sys}\sc.exe"; Parameters: "start {#MyServiceName}"; Flags: runhidden; StatusMsg: "Starting {#MyAppName} service..."
 Filename: "{app}\Launcher\{#MyAppExeName}"; Description: "Launch {#MyAppName} now"; Flags: nowait postinstall skipifsilent
@@ -79,6 +83,7 @@ Filename: "{cmd}"; Parameters: "/c taskkill /IM {#MyAppExeName} /F"; Flags: runh
 [UninstallDelete]
 ; Where the service keeps downloaded updates.
 Type: filesandordirs; Name: "{app}\Updates"
+Type: files; Name: "{app}\service*.log"
 
 [Code]
 // Installing over a running instance would leave locked files that Inno can't overwrite; same for

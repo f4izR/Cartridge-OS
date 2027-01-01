@@ -26,7 +26,7 @@ fn main() -> ExitCode {
     match first.as_deref() {
         // For the installer and for diagnosing a PC: exit code 0 means it works.
         Some("--ipc-ping") => {
-            let answer = ipc::send(ipc::service_pipe(), &PipeRequest::new("GetGameCount"));
+            let answer = ipc::send(ipc::service_pipe(), &PipeRequest::new("Ping"));
             return exit_code(answer.is_some_and(|a| a.success));
         }
         Some("--self-check-sound") => return exit_code(services::sound::clips_are_valid()),

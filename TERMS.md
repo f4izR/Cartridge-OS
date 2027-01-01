@@ -19,6 +19,16 @@ You may install and use Cartridge OS on your own PCs. Please don't:
 
 These terms don't give you ownership of the app or the right to redistribute its source code.
 
+## Updates and the background service
+
+Cartridge OS checks for new versions and downloads them by itself. They are installed when you choose to restart, or the next time you start the app. For this, the installer adds a Windows service called **Cartridge OS Service**, which runs with administrator rights. It only installs releases from our GitHub page, after checking that the download is complete and unchanged. Uninstalling the app removes it.
+
+You can turn the service off in Windows. Updates are then up to you.
+
+## Clearing and resetting
+
+Clearing the cache or resetting the app in Settings can't be undone. Neither touches your games.
+
 ## Other services
 
 Cartridge OS works with services made by others, including Discord, Spotify, Steam, YouTube, Wikipedia, SteamGridDB and TheGamesDB. Your use of them is covered by their own terms, and you are responsible for your accounts there. They may change or stop working with Cartridge OS at any time.

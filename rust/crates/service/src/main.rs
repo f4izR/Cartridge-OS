@@ -1,10 +1,11 @@
-//! The background service. Started by Windows it runs as the "CartridgeOS" service; started by hand it
+//! The background service: it downloads and installs updates when the launcher asks, which needs rights the
+//! launcher doesn't have. It never opens the user's library or settings. Started by Windows it runs as the "CartridgeOS" service; started by hand it
 //! runs in the console until Ctrl+C. Restarting it after a crash is set up by the installer.
 
 mod updater;
 
 use cartridge_core::ipc::{service_pipe, PipeRequest, PipeResponse, PipeServer};
-use cartridge_core::{paths, updates, GameDatabase};
+use cartridge_core::updates;
 use std::ffi::OsString;
 use std::process::ExitCode;
 use std::sync::mpsc;
@@ -17,7 +18,6 @@ use windows_service::service_control_handler::{self, ServiceControlHandlerResult
 use windows_service::{define_windows_service, service_dispatcher};
 
 const SERVICE_NAME: &str = "CartridgeOS";
-const LOG: &str = "service.log";
 /// What Windows answers when the program wasn't started as a service.
 const ERROR_FAILED_SERVICE_CONTROLLER_CONNECT: i32 = 1063;
 
@@ -32,7 +32,7 @@ fn main() -> ExitCode {
             run_in_console()
         }
         Err(error) => {
-            paths::append_log(LOG, &format!("couldn't start as a service: {error}"));
+            updater::log(&format!("couldn't start as a service: {error}"));
             ExitCode::FAILURE
         }
     }
@@ -47,7 +47,7 @@ fn run_in_console() -> ExitCode {
             }
         }
         Err(error) => {
-            eprintln!("Couldn't open the game library: {error}");
+            eprintln!("Couldn't start: {error}");
             ExitCode::FAILURE
         }
     }
@@ -55,7 +55,7 @@ fn run_in_console() -> ExitCode {
 
 fn service_main(_arguments: Vec<OsString>) {
     if let Err(error) = run_as_service() {
-        paths::append_log(LOG, &format!("service failed: {error}"));
+        updater::log(&format!("service failed: {error}"));
     }
 }
 
@@ -73,7 +73,7 @@ fn run_as_service() -> windows_service::Result<()> {
     let server = match listen(service_pipe()) {
         Ok(server) => server,
         Err(error) => {
-            paths::append_log(LOG, &format!("couldn't open the game library: {error}"));
+            updater::log(&format!("couldn't start: {error}"));
             return handle.set_service_status(status(ServiceState::Stopped, ServiceExitCode::ServiceSpecific(1)));
         }
     };
@@ -99,21 +99,15 @@ fn status(state: ServiceState, exit_code: ServiceExitCode) -> ServiceStatus {
 
 /// Answers requests until the returned server is dropped.
 fn listen(pipe_name: &str) -> Result<PipeServer, String> {
-    std::fs::create_dir_all(paths::data_dir()).map_err(|e| e.to_string())?;
-    let library = GameDatabase::open(paths::database()).map_err(|e| e.to_string())?;
     let folder = updater::default_folder().ok_or("no folder for updates")?;
     let updater = Updater::new(folder);
-    Ok(PipeServer::start(pipe_name, move |request| answer(&request, &library, &updater)))
+    Ok(PipeServer::start(pipe_name, move |request| answer(&request, &updater)))
 }
 
-fn answer(request: &PipeRequest, library: &GameDatabase, updater: &Updater) -> PipeResponse {
+fn answer(request: &PipeRequest, updater: &Updater) -> PipeResponse {
     let state = || serde_json::to_string(&updater.state()).map_or_else(|e| PipeResponse::error(e.to_string()), PipeResponse::ok);
     match request.command.as_str() {
         "Ping" => PipeResponse::ok("Pong"),
-        "GetGameCount" => match library.game_count() {
-            Ok(count) => PipeResponse::ok(count.to_string()),
-            Err(error) => PipeResponse::error(format!("couldn't read the library: {error}")),
-        },
         updates::STATUS => state(),
         updates::DOWNLOAD => {
             updater.download();
@@ -130,18 +124,13 @@ fn answer(request: &PipeRequest, library: &GameDatabase, updater: &Updater) -> P
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cartridge_core::Game;
 
     #[test]
     fn answers_the_known_commands_and_refuses_the_rest() {
         let folder = tempfile::tempdir().unwrap();
-        let library = GameDatabase::open(folder.path().join("games.db")).unwrap();
-        library.add_game(&Game::new("A", r"C:\a.exe")).unwrap();
-        library.add_game(&Game::new("B", r"C:\b.exe")).unwrap();
         let updater = Updater::new(folder.path().join("Updates"));
-        let ask = |command: &str| answer(&PipeRequest::new(command), &library, &updater);
+        let ask = |command: &str| answer(&PipeRequest::new(command), &updater);
         assert_eq!(ask("Ping"), PipeResponse::ok("Pong"));
-        assert_eq!(ask("GetGameCount"), PipeResponse::ok("2"));
         assert_eq!(ask(updates::STATUS), PipeResponse::ok("\"Idle\""));
         assert_eq!(ask(updates::INSTALL), PipeResponse::error("no update is ready"));
         assert_eq!(ask("Format"), PipeResponse::error("unknown command 'Format'"));

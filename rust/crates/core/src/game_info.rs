@@ -66,8 +66,12 @@ struct Saved {
     info: Option<GameInfo>,
 }
 
+pub fn folder() -> PathBuf {
+    paths::data_dir().join("GameInfo")
+}
+
 fn file(id: i64) -> PathBuf {
-    paths::data_dir().join("GameInfo").join(format!("{id}.json"))
+    folder().join(format!("{id}.json"))
 }
 
 pub fn forget(id: i64) {
